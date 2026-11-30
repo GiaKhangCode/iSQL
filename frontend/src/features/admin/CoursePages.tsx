@@ -18,7 +18,9 @@ import { TeacherListFilters } from "@/shared/components/TeacherListFilters";
 import { TeacherListPagination } from "@/shared/components/TeacherListPagination";
 import { TeacherListLoading } from "@/shared/components/TeacherListLoading";
 
-import { Field, Notice, BulkImportMembersDialog } from "@/features/admin/AdminShared";
+import { Field, Notice, BulkImportMembersDialog, AdminListPagination } from "@/features/admin/AdminShared";
+import { useDebounced } from "@/shared/hooks/useDebounced";
+import { useServerPage } from "@/shared/hooks/useServerPage";
 import { notify } from "@/shared/ui/notify";
 
 function CourseDialog({ onClose, onCreate, busy }: { onClose: () => void; onCreate: (id: string, course: string, term: string) => void; busy: boolean }) {
@@ -375,6 +377,9 @@ export function AdminCoursesPage() {
   );
 }
 
+/** Matches the page size of AdminListPagination. */
+const STUDENT_PAGE_SIZE = 15;
+
 export function AdminEditClassPage() {
   const { t: tr } = useLanguage("admin");
   const { classId: routeId = "" } = useParams();
@@ -392,13 +397,18 @@ export function AdminEditClassPage() {
   const [lecturers, setLecturers] = useState<InstructorOption[]>([]);
   const [saving, setSaving] = useState(false);
   const [members, setMembers] = useState<TeacherClassMember[]>([]);
-  const [students, setStudents] = useState<TeacherClassMember[]>([]);
   const [membersLoading, setMembersLoading] = useState(true);
   const [membersError, setMembersError] = useState("");
   const [memberSearch, setMemberSearch] = useState("");
   const [memberTab, setMemberTab] = useState<"remove" | "add">("remove");
   const [bulkImportDialog, setBulkImportDialog] = useState(false);
   const [memberBusyId, setMemberBusyId] = useState("");
+  const studentQuery = useDebounced(memberSearch.trim());
+  // Students who can be added are searched and paged on the server; the class's own members load in full.
+  const candidates = useServerPage(
+    page => teacherService.getAllStudents({ page, perPage: STUDENT_PAGE_SIZE, search: studentQuery, excludeClassId: classId }),
+    JSON.stringify([classId, studentQuery]),
+  );
 
   useEffect(() => {
     Promise.all([
@@ -424,11 +434,9 @@ export function AdminEditClassPage() {
     let active = true;
     setMembersLoading(true);
     setMembersError("");
-    Promise.all([teacherService.getClassMembers(classId), teacherService.getAllStudents()])
-      .then(([classMembers, allStudents]) => {
-        if (!active) return;
-        setMembers(classMembers);
-        setStudents(allStudents);
+    teacherService.getClassMembers(classId)
+      .then((classMembers) => {
+        if (active) setMembers(classMembers);
       })
       .catch((error) => {
         if (active) setMembersError(error instanceof Error ? error.message : "Could not load class members.");
@@ -444,15 +452,10 @@ export function AdminEditClassPage() {
   const currentRecord = record;
 
   const enrolledIds = new Set(members.map((member) => member.id).filter(Boolean));
-  const normalizedMemberSearch = memberSearch.trim().toLowerCase();
-  const filteredMembers = members.filter((member) =>
-    `${member.name} ${member.id || ""} ${member.email || ""}`.toLowerCase().includes(normalizedMemberSearch),
-  );
-  const availableStudents = students.filter((student) =>
-    student.id && !enrolledIds.has(student.id) &&
-    `${student.name} ${student.id} ${student.email || ""}`.toLowerCase().includes(normalizedMemberSearch),
-  );
-  const availableStudentCount = students.filter((student) => student.id && !enrolledIds.has(student.id)).length;
+  const filteredMembers = members.filter((member) => matchesListSearch(memberSearch, member.name, member.id, member.email));
+  // Hide a student just added while the refreshed page is still loading.
+  const availableStudents = (candidates.response?.data ?? []).filter((student) => student.id && !enrolledIds.has(student.id));
+  const availableStudentCount = candidates.response?.availableTotal ?? 0;
 
   async function changeMembership(student: TeacherClassMember, action: "add" | "remove") {
     if (!student.id || memberBusyId) return;
@@ -469,6 +472,7 @@ export function AdminEditClassPage() {
         notify.success(tr(`${student.name} removed from this class.`));
       }
       setRecord((current) => current ? { ...current, students: Math.max(0, current.students + (action === "add" ? 1 : -1)) } : current);
+      candidates.reload();
     } catch (error) {
       notify.fail(tr(`Could not ${action} this student.`), error, tr);
     } finally {
@@ -523,7 +527,7 @@ export function AdminEditClassPage() {
         <Field label={tr("SEARCH STUDENTS")}><input value={memberSearch} onChange={(event) => setMemberSearch(event.target.value)} placeholder={tr("Search by name, ID, or email...")} /></Field>
         <div className="admin-member-tabs" role="tablist" aria-label={tr("Manage class members")}>
           <button id="remove-students-tab" type="button" role="tab" aria-selected={memberTab === "remove"} aria-controls="remove-students-panel" className={memberTab === "remove" ? "is-active" : ""} onClick={() => setMemberTab("remove")}><TranslatedText>{tr("Remove students")}</TranslatedText> <span>{members.length}</span></button>
-          <button id="add-students-tab" type="button" role="tab" aria-selected={memberTab === "add"} aria-controls="add-students-panel" className={memberTab === "add" ? "is-active" : ""} onClick={() => setMemberTab("add")}><TranslatedText>{tr("Add students")}</TranslatedText> <span>{availableStudentCount}</span></button>
+          <button id="add-students-tab" type="button" role="tab" aria-selected={memberTab === "add"} aria-controls="add-students-panel" className={memberTab === "add" ? "is-active" : ""} onClick={() => setMemberTab("add")}><TranslatedText>{tr("Add students")}</TranslatedText> <span>{candidates.response ? availableStudentCount : "…"}</span></button>
           <button id="import-students-tab" type="button" role="tab" aria-selected={false} className="" onClick={() => setBulkImportDialog(true)}><TranslatedText>{tr("Import CSV")}</TranslatedText> <span>+</span></button>
         </div>
         {memberTab === "remove" ? <section id="remove-students-panel" className="admin-member-list" role="tabpanel" aria-labelledby="remove-students-tab">
@@ -533,15 +537,20 @@ export function AdminEditClassPage() {
           </div>)}
           {!filteredMembers.length && <p className="admin-member-empty"><TranslatedText>{members.length ? tr("No enrolled students match this search.") : tr("No students are enrolled yet.")}</TranslatedText></p>}
         </section> : <section id="add-students-panel" className="admin-member-list" role="tabpanel" aria-labelledby="add-students-tab">
+          {candidates.error && <p className="admin-member-empty" role="alert"><TranslatedText>{tr("Could not load students.")}</TranslatedText> <button type="button" className="text-button" onClick={candidates.reload}><TranslatedText>{tr("Retry")}</TranslatedText></button></p>}
+          {!candidates.response && !candidates.error && <Loading variant="inline" rows={3} label={tr("Loading students…")} />}
           {availableStudents.map((student) => <div className="admin-member-row" key={student.id}>
             <div><strong>{student.name}</strong><small>{student.email}</small></div>
             <button className="admin-member-add" type="button" disabled={Boolean(memberBusyId)} onClick={() => void changeMembership(student, "add")}><TranslatedText>{memberBusyId === student.id ? "…" : tr("Add")}</TranslatedText></button>
           </div>)}
-          {!availableStudents.length && <p className="admin-member-empty"><TranslatedText>{students.every((student) => !student.id || enrolledIds.has(student.id)) ? tr("All students are already in this class.") : tr("No available students match this search.")}</TranslatedText></p>}
+          {candidates.response && !availableStudents.length && <p className="admin-member-empty"><TranslatedText>{availableStudentCount ? tr("No available students match this search.") : tr("All students are already in this class.")}</TranslatedText></p>}
         </section>}
+        {memberTab === "add" && candidates.response && <div className="admin-member-pagination">
+          <AdminListPagination total={candidates.response.total} page={candidates.page} onPageChange={candidates.setPage} label={tr("Student pages")} noun="students" />
+        </div>}
       </>}
     </aside>
     </div>
-    {bulkImportDialog && <BulkImportMembersDialog classId={classId} onClose={() => setBulkImportDialog(false)} onSuccess={() => { setBulkImportDialog(false); teacherService.getClassMembers(classId).then((data) => setMembers(data)).catch(() => {}); }} />}
+    {bulkImportDialog && <BulkImportMembersDialog classId={classId} onClose={() => setBulkImportDialog(false)} onSuccess={() => { setBulkImportDialog(false); teacherService.getClassMembers(classId).then((data) => setMembers(data)).catch(() => {}); candidates.reload(); }} />}
   </div>;
 }

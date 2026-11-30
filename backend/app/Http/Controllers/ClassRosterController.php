@@ -44,7 +44,19 @@ class ClassRosterController extends Controller
 
     public function getAllStudents(Request $request): JsonResponse
     {
-        return response()->json($this->roster->allActiveStudents($request->user()));
+        $input = $request->validate([
+            'page'             => ['nullable', 'integer', 'min:1'],
+            'per_page'         => ['nullable', 'integer', 'min:1'],
+            'search'           => ['nullable', 'string', 'max:255'],
+            'exclude_class_id' => ['nullable', 'string'],
+        ]);
+
+        return response()->json($this->roster->paginateActiveStudents($request->user(), [
+            'page'           => $input['page'] ?? null,
+            'perPage'        => $input['per_page'] ?? null,
+            'search'         => $input['search'] ?? null,
+            'excludeClassId' => $input['exclude_class_id'] ?? null,
+        ]));
     }
 
     public function getMembers(Request $request, string $id): JsonResponse

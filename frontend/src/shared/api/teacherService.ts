@@ -75,6 +75,15 @@ export type AssignmentPage = {
   classOptions: string[];
 };
 
+export type StudentPage = {
+  data: TeacherClassMember[];
+  total: number;
+  page: number;
+  perPage: number;
+  /** Students that can be added, before searching. */
+  availableTotal: number;
+};
+
 export const teacherService = {
   async getExaminations(): Promise<Examination[]> { return apiFetch("/api/examinations"); },
   async getExamination(id:string): Promise<Examination> { return apiFetch(`/api/examinations/${encodeURIComponent(id)}`); },
@@ -151,8 +160,13 @@ export const teacherService = {
     });
   },
 
-  async getAllStudents(): Promise<TeacherClassMember[]> {
-    return apiFetch("/api/teacher/classes/students");
+  /** One page of active students who can be added to a class, sorted by name. */
+  async getAllStudents(filters: { page?: number; perPage?: number; search?: string; excludeClassId?: string } = {}): Promise<StudentPage> {
+    const params = new URLSearchParams();
+    const entries = { page: filters.page, per_page: filters.perPage, search: filters.search, exclude_class_id: filters.excludeClassId };
+    Object.entries(entries).forEach(([key, value]) => { if (value) params.append(key, String(value)); });
+    const qs = params.toString();
+    return apiFetch(qs ? `/api/teacher/classes/students?${qs}` : "/api/teacher/classes/students");
   },
 
   async createClass(data: ClassCreate): Promise<TeacherClass> {

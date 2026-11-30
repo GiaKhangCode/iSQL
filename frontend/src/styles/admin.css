@@ -159,6 +159,8 @@
 .admin-member-row > div { display: flex; flex-direction: column; min-width: 0; gap: 2px; }
 .admin-member-row strong { overflow: hidden; color: var(--text); font-size: 11px; font-weight: 500; line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
 .admin-member-row small { overflow: hidden; color: var(--muted); font-size: 9px; line-height: 14px; text-overflow: ellipsis; white-space: nowrap; }
+.admin-member-pagination { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.admin-member-pagination .admin-table-footer { margin: 0; font-size: 10px; color: var(--muted); }
 .admin-member-add,.admin-member-remove { flex: none; padding: 4px 7px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface); color: var(--accent); font-size: 9px; }
 .admin-member-remove { color: var(--muted); }
 .admin-member-add:hover,.admin-member-remove:hover { border-color: var(--accent); color: var(--accent); }
