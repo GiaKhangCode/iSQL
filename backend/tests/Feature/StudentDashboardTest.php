@@ -106,8 +106,7 @@ class StudentDashboardTest extends TestCase
             ->assertJsonPath('medium', 0)
             ->assertJsonPath('hard', 0)
             ->assertJsonPath('continuing', [])
-            ->assertJsonPath('deadlines', [])
-            ->assertJsonPath('recent_submissions', []);
+            ->assertJsonPath('deadlines', []);
     }
 
     public function test_dashboard_user_payload_hides_the_password_hash(): void
@@ -264,26 +263,18 @@ class StudentDashboardTest extends TestCase
         }
     }
 
-    // ── Bài nộp gần đây ─────────────────────────────────────────────────────
+    // ── Không gửi bản ghi bài toán thô ──────────────────────────────────────
 
-    public function test_recent_submissions_returns_at_most_ten_newest_first_with_the_problem(): void
+    public function test_dashboard_does_not_expose_submissions_or_stored_answers(): void
     {
-        $problem = $this->makeProblem('Easy', ['title' => 'Bài gần đây']);
-
-        $ids = [];
-        for ($i = 12; $i >= 1; $i--) {
-            $ids[$i] = $this->submit($this->student, $problem, 'Rejected', now()->subHours($i))->id;
-        }
-        $this->submit($this->other, $problem, 'Accepted', now());   // của người khác, mới nhất
+        $problem = $this->makeProblem('Easy', [
+            'expected' => ['_expectedOutputs' => [['rows' => [['dap-an-bi-an']]]], '_expectedOutputVisible' => false],
+        ]);
+        $this->submit($this->student, $problem, 'Rejected', now()->subHour());
 
         $res = $this->dashboard();
-        $res->assertOk()->assertJsonCount(10, 'recent_submissions');
 
-        // Mới nhất của chính mình là i = 1, rồi 2, 3...
-        $this->assertSame(
-            [$ids[1], $ids[2], $ids[3], $ids[4], $ids[5], $ids[6], $ids[7], $ids[8], $ids[9], $ids[10]],
-            array_column($res->json('recent_submissions'), 'id')
-        );
-        $res->assertJsonPath('recent_submissions.0.problem.title', 'Bài gần đây');
+        $res->assertOk()->assertJsonMissingPath('recent_submissions')->assertJsonCount(1, 'continuing');
+        $this->assertStringNotContainsString('dap-an-bi-an', $res->getContent());
     }
 }
