@@ -1,4 +1,3 @@
-import { useMemo } from "react";
 import { Link } from "react-router-dom";
 import { TranslatedText } from "@/shared/ui/TranslatedText";
 import { useLanguage } from "@/shared/context/LanguageContext";
@@ -6,35 +5,21 @@ import { studentApi } from "@/features/student/studentApi";
 import { useLoad } from "@/shared/hooks/useLoad";
 import { Loading, Status } from "@/shared/ui/ui";
 import { parseServerDateTime, shortMonthLabel } from "@/shared/lib/datetime/serverDateTime";
-import type { Submission } from "@/data/models";
-
-const RECENT_LIMIT = 5;
-
-/** Các kết quả đã được chấm xong; bài nộp đang chờ hoặc chưa trả lời không tính vào tỷ lệ đạt. */
-const DECIDED_RESULTS = new Set(["Accepted", "Wrong Answer", "Runtime Error", "Time Limit Exceeded", "Partial", "Rejected"]);
+import type { SubmissionSummary } from "@/data/models";
 
 /**
  * Thẻ "Tổng quan học tập" của trang Tổng quan sinh viên: số bài đã giải theo độ khó, tổng bài nộp, tỷ lệ đạt và
  * vài bài nộp gần nhất. Dựng cùng khuôn với thẻ Hạn nộp bên cạnh (thanh tiêu đề, hàng có ô ngày, đường kẻ ngăn).
- * Danh sách lấy từ /api/submissions (cùng nguồn với trang Bài đã nộp) nên điểm bị ẩn của bài thi vẫn được ẩn như ở đó.
+ * Số liệu do /api/submissions/summary tính sẵn, nên điểm bị ẩn của bài thi vẫn được ẩn như ở trang Bài đã nộp.
  */
 export function LearningOverviewCard({ solved, easy, medium, hard }: { solved: number; easy: number; medium: number; hard: number }) {
   const { t: tr } = useLanguage("student");
   const { t, locale } = useLanguage();
-  const { data: submissions, loading, error } = useLoad<Submission[]>(() => studentApi.getSubmissions(), []);
-  const { data: problems } = useLoad(() => studentApi.getProblems({ includePrivate: true }), []);
+  const { data: summary, loading, error } = useLoad<SubmissionSummary>(() => studentApi.getSubmissionSummary(), []);
 
-  const { total, rate, recent } = useMemo(() => {
-    const rows = (submissions ?? []).filter((item) => !item.questionOnly);
-    const decided = rows.filter((item) => DECIDED_RESULTS.has(item.result));
-    const accepted = decided.filter((item) => item.result === "Accepted").length;
-    const newestFirst = [...rows].sort((a, b) => parseServerDateTime(b.submittedAt).getTime() - parseServerDateTime(a.submittedAt).getTime());
-    return {
-      total: rows.length,
-      rate: decided.length ? Math.round((accepted / decided.length) * 100) : null,
-      recent: newestFirst.slice(0, RECENT_LIMIT),
-    };
-  }, [submissions]);
+  const total = summary?.total ?? 0;
+  const rate = summary?.decided ? Math.round((summary.accepted / summary.decided) * 100) : null;
+  const recent = summary?.recent ?? [];
 
   const ready = !loading && !error;
 
@@ -66,8 +51,7 @@ export function LearningOverviewCard({ solved, easy, medium, hard }: { solved: n
         ) : !recent.length ? (
           <p className="tiny muted"><TranslatedText>{tr("No submissions yet.")}</TranslatedText></p>
         ) : recent.map((item) => {
-          const problem = problems?.find((entry: { id: string }) => entry.id === item.problemId);
-          const title = problem ? `${problem.number}. ${problem.title}` : item.contextTitle || item.context;
+          const title = item.problemNumber != null ? `${item.problemNumber}. ${item.problem}` : item.contextTitle || item.context;
           const where = item.contextTitle ? `${tr(item.source)} · ${item.contextTitle}` : tr(item.source);
           const date = parseServerDateTime(item.submittedAt);
           const valid = Number.isFinite(date.getTime());

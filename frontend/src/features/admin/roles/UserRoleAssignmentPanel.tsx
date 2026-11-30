@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { userRoleNames, type AdminUser } from "@/features/admin/adminService";
+import { adminService, userRoleNames, type AdminUser, type UserPage } from "@/features/admin/adminService";
+import { useDebounced } from "@/shared/hooks/useDebounced";
 import { Field } from "@/features/admin/AdminShared";
 import { EffectivePermissionsPreview } from "./EffectivePermissionsPreview";
 import { PermissionPicker } from "./PermissionPicker";
@@ -7,12 +8,11 @@ import { permissionSources, sameSet, type PermissionGroup } from "./permissionCa
 import type { RoleGroup, UserRoleAssignment } from "./types";
 
 export interface UserRoleAssignmentPanelProps {
-  users: AdminUser[];
   groups: PermissionGroup[];
   systemRoles: RoleGroup[];
   customRoles: RoleGroup[];
-  selectedUserId: string;
-  onSelectUser: (userId: string) => void;
+  selectedUser: AdminUser | null;
+  onSelectUser: (user: AdminUser) => void;
   assignment: UserRoleAssignment | null;
   onSaveRoles: (userId: string, roleGroupIds: string[], directPermissions: string[]) => Promise<void>;
   onSaveStudentCode: (userId: string, code: string) => Promise<void>;
@@ -28,10 +28,12 @@ const ACTOR_LABELS: Record<string, string> = {
 
 const initialsOf = (name?: string) => (name || "?").trim().split(/\s+/).slice(-2).map((part) => part.charAt(0)).join("").toUpperCase();
 
+const RESULT_LIMIT = 50;
+
 const normalize = (text: string) => text.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/đ/g, "d").toLowerCase();
 
 export const UserRoleAssignmentPanel: React.FC<UserRoleAssignmentPanelProps> = ({
-  users, groups, systemRoles, customRoles, selectedUserId, onSelectUser, assignment, onSaveRoles, onSaveStudentCode, onOpenRole, busy = false,
+  groups, systemRoles, customRoles, selectedUser, onSelectUser, assignment, onSaveRoles, onSaveStudentCode, onOpenRole, busy = false,
 }) => {
   const [search, setSearch] = useState("");
   const [actorFilter, setActorFilter] = useState("all");
@@ -46,16 +48,21 @@ export const UserRoleAssignmentPanel: React.FC<UserRoleAssignmentPanelProps> = (
     setStudentCode(assignment?.studentCode || "");
   }, [assignment]);
 
-  const filteredUsers = useMemo(() => {
-    const q = normalize(search.trim());
-    return users.filter((user) => {
-      if (!user.id) return false;
-      if (actorFilter !== "all" && user.account_type !== actorFilter) return false;
-      return !q || normalize(`${user.name || ""} ${user.email || ""}`).includes(q);
-    });
-  }, [users, search, actorFilter]);
+  const selectedUserId = selectedUser?.id || "";
+  const query = useDebounced(search.trim());
+  const [found, setFound] = useState<UserPage | null>(null);
+  const [searchError, setSearchError] = useState(false);
 
-  const selectedUser = users.find((user) => user.id === selectedUserId);
+  useEffect(() => {
+    let active = true;
+    adminService.getUsers({ search: query, accountType: actorFilter === "all" ? "" : actorFilter, perPage: RESULT_LIMIT })
+      .then((page) => { if (active) { setFound(page); setSearchError(false); } })
+      .catch(() => { if (active) setSearchError(true); });
+    return () => { active = false; };
+  }, [query, actorFilter]);
+
+  const results = found?.data ?? [];
+
   const actor = assignment?.actor || selectedUser?.account_type || "";
   const allRoles = useMemo(() => [...systemRoles, ...customRoles], [systemRoles, customRoles]);
   const savedRoleIds = assignment?.roleGroupIds || [];
@@ -116,17 +123,21 @@ export const UserRoleAssignmentPanel: React.FC<UserRoleAssignmentPanelProps> = (
         </div>
 
         <div className="user-results-list" role="listbox" aria-label="Danh sách người dùng">
-          {filteredUsers.length === 0 ? (
+          {searchError ? (
+            <div className="user-empty-search" role="alert">Không tải được danh sách người dùng.</div>
+          ) : !found ? (
+            <div className="user-empty-search">Đang tải…</div>
+          ) : results.length === 0 ? (
             <div className="user-empty-search">Không tìm thấy người dùng phù hợp.</div>
           ) : (
-            filteredUsers.slice(0, 50).map((user) => (
+            results.map((user) => (
               <button
                 type="button"
                 key={user.id}
                 role="option"
                 aria-selected={user.id === selectedUserId}
                 className={`user-list-item ${user.id === selectedUserId ? "is-selected" : ""}`}
-                onClick={() => user.id && onSelectUser(user.id)}
+                onClick={() => onSelectUser(user)}
               >
                 <span className="user-avatar" aria-hidden="true">{initialsOf(user.name)}</span>
                 <div className="user-item-info">
@@ -137,7 +148,7 @@ export const UserRoleAssignmentPanel: React.FC<UserRoleAssignmentPanelProps> = (
               </button>
             ))
           )}
-          {filteredUsers.length > 50 && <div className="user-empty-search">Hiển thị 50 kết quả đầu — hãy thu hẹp bằng ô tìm kiếm.</div>}
+          {!searchError && (found?.total ?? 0) > RESULT_LIMIT && <div className="user-empty-search">Hiển thị {RESULT_LIMIT} kết quả đầu — hãy thu hẹp bằng ô tìm kiếm.</div>}
         </div>
       </aside>
 

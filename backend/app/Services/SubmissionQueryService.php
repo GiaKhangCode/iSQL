@@ -10,6 +10,9 @@ use App\Models\ExamRegrade;
 use App\Models\User;
 use App\Models\WorkspaceSubmissionResult;
 use App\Services\Access\StaffAccess;
+use App\Services\Concerns\PaginatesByTime;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Collection;
 
 /**
  * Đọc bài nộp: danh sách của sinh viên, chi tiết một bài, bài làm của sinh viên trong hoạt động, đối chiếu một câu.
@@ -17,6 +20,12 @@ use App\Services\Access\StaffAccess;
  */
 class SubmissionQueryService
 {
+    use PaginatesByTime;
+
+    private const RECENT_LIMIT = 5;
+    /** Kết quả đã chấm xong; bài đang chờ chấm hoặc chưa trả lời không tính vào tỷ lệ đạt. */
+    private const DECIDED_RESULTS = ['Accepted', 'Wrong Answer', 'Runtime Error', 'Time Limit Exceeded', 'Partial', 'Rejected'];
+
     public function __construct(
         protected readonly SubmissionViewService $views,
         protected readonly SubmissionAccessService $access,
@@ -26,53 +35,138 @@ class SubmissionQueryService
     }
 
     /**
-     * GET /submissions: bài nộp của chính $user, mới nhất trước.
+     * GET /submissions: một trang bài nộp chính thức của chính người dùng. Lọc, tìm, sắp xếp và cắt trang
+     * đều làm trong SQL để chỉ đọc đúng số dòng cần hiển thị.
      *
-     * @param array{includeQuestionUpdates?: bool, result?: string, source?: string, search?: string} $filters
-     *        source: Assignments/Assignment gộp chung; result lọc theo kết quả ĐANG HIỂN THỊ (đã che điểm)
-     * @return array<int, array<string, mixed>>
+     * $filters: page, perPage, order (asc|desc theo thời gian nộp), source, result, search, context,
+     * dateFrom / dateTo (Y-m-d theo giờ Việt Nam), focus (id bài nộp: trả về trang chứa bài đó).
+     *
+     * @return array{data: array<int, array<string, mixed>>, total: int, page: int, perPage: int}
      */
-    public function listForStudent(User $user, array $filters): array
+    public function paginateForStudent(User $user, array $filters): array
     {
-        $includeQuestionUpdates = (bool) ($filters['includeQuestionUpdates'] ?? false);
+        $query = $this->officialSubmissions($user);
+        $this->applySource($query, (string) ($filters['source'] ?? ''));
 
-        $query = Submission::where('user_id', $user->id);
+        if (($context = trim((string) ($filters['context'] ?? ''))) !== '') {
+            $query->where('context', $context);
+        }
 
-        if (!$includeQuestionUpdates) {
-            $query->whereDoesntHave('workspaceResult', function ($q) {
-                $q->whereRaw("JSON_EXTRACT(sections, '$[0]._questionSubmission.part') IS NOT NULL");
+        if (($result = trim((string) ($filters['result'] ?? ''))) !== '') {
+            $this->whereDisplayedResult($query, [$result]);
+        }
+
+        if (($search = trim((string) ($filters['search'] ?? ''))) !== '') {
+            $titleContains = fn (Builder $q) => $this->orWhereContains($q, 'title', $search);
+            $query->where(function (Builder $q) use ($titleContains) {
+                $q->whereIn('problem_id', $titleContains(Problem::query()->select('id')))
+                    ->orWhereIn('context', $titleContains(Assignment::query()->select('id')));
             });
         }
 
-        $resultFilter = trim((string) ($filters['result'] ?? ''));
+        $this->whereVietnamDays($query, 'submitted_at', $filters['dateFrom'] ?? null, $filters['dateTo'] ?? null);
+        $page = $this->paginateByTime($query, 'submitted_at', $filters);
 
-        if ($sourceFilter = trim((string) ($filters['source'] ?? ''))) {
-            if (in_array($sourceFilter, ['Assignments', 'Assignment'], true)) {
-                $query->whereIn('source', ['Assignments', 'Assignment']);
-            } elseif (in_array($sourceFilter, ['ExamSession'], true)) {
-                $query->whereIn('source', ['ExamSession']);
-            } else {
-                $query->where('source', $sourceFilter);
-            }
-        }
+        return [
+            'data'    => $this->studentRows($page['items']),
+            'total'   => $page['total'],
+            'page'    => $page['page'],
+            'perPage' => $page['perPage'],
+        ];
+    }
 
-        $subs = $query->orderByDesc('submitted_at')
+    /**
+     * GET /submissions/history: mọi lần nộp (gồm cả lần lưu từng câu) của chính người dùng cho MỘT bài
+     * trong một ngữ cảnh, mới nhất trước. Workspace dùng để dựng lại lịch sử và đếm số lượt đã nộp.
+     */
+    public function historyForProblem(User $user, string $problemId, string $context, string $source): array
+    {
+        $query = Submission::where('user_id', $user->id)
+            ->where('problem_id', $problemId)
+            ->where('context', $context);
+        $this->applySource($query, $source);
+
+        return $this->studentRows(
+            $query->orderByDesc('submitted_at')->orderByDesc('id')->get()
+        );
+    }
+
+    /**
+     * GET /submissions/summary: số liệu thẻ "Tổng quan học tập". Kết quả đếm theo kết quả HIỂN THỊ,
+     * nên bài thi đang ẩn điểm không lộ đúng/sai qua tỷ lệ đạt.
+     *
+     * @return array{total: int, decided: int, accepted: int, recent: array<int, array<string, mixed>>}
+     */
+    public function summaryForStudent(User $user): array
+    {
+        $official = $this->officialSubmissions($user);
+
+        $decided = clone $official;
+        $this->whereDisplayedResult($decided, self::DECIDED_RESULTS);
+        $accepted = clone $official;
+        $this->whereDisplayedResult($accepted, ['Accepted']);
+
+        $recent = (clone $official)->orderByDesc('submitted_at')
             ->orderByDesc('id')
+            ->limit(self::RECENT_LIMIT)
             ->get();
 
+        return [
+            'total'    => $official->count(),
+            'decided'  => $decided->count(),
+            'accepted' => $accepted->count(),
+            'recent'   => $this->studentRows($recent),
+        ];
+    }
+
+    /** Bài nộp của người dùng, bỏ các lần lưu từng câu. */
+    private function officialSubmissions(User $user): Builder
+    {
+        return Submission::where('user_id', $user->id)
+            ->whereDoesntHave('workspaceResult', function ($q) {
+                $q->whereRaw("JSON_EXTRACT(sections, '$[0]._questionSubmission.part') IS NOT NULL");
+            });
+    }
+
+    private function applySource(Builder $query, string $source): void
+    {
+        $source = trim($source);
+        if ($source === '') {
+            return;
+        }
+
+        if (in_array($source, ['Assignments', 'Assignment'], true)) {
+            $query->whereIn('source', ['Assignments', 'Assignment']);
+        } else {
+            $query->where('source', $source);
+        }
+    }
+
+    /**
+     * Lọc theo kết quả sinh viên nhìn thấy: hoạt động ẩn điểm thì mọi bài hiện là "Submitted"
+     * (cùng quy tắc với SubmissionViewService::studentRow).
+     *
+     * @param array<int, string> $results
+     */
+    private function whereDisplayedResult(Builder $query, array $results): void
+    {
+        $placeholders = implode(',', array_fill(0, count($results), '?'));
+        $query->whereRaw(
+            "(CASE WHEN EXISTS (SELECT 1 FROM assignments hidden WHERE hidden.id = submissions.context"
+            . " AND COALESCE(hidden.show_scores_after_submit, 0) = 0) THEN 'Submitted'"
+            . " ELSE COALESCE(NULLIF(submissions.result, ''), 'Submitted') END) IN ({$placeholders})",
+            $results
+        );
+    }
+
+    /** Dựng các dòng trả cho sinh viên, nạp dữ liệu liên quan một lần cho cả tập. */
+    private function studentRows(Collection $subs): array
+    {
         $problemIds = $subs->pluck('problem_id')->unique()->all();
         $problemsMap = !empty($problemIds) ? Problem::whereIn('id', $problemIds)->get()->keyBy('id') : collect([]);
 
         $contextIds = $subs->pluck('context')->filter(fn ($c) => $c && $c !== 'Practice')->unique()->values()->all();
         $activitiesMap = !empty($contextIds) ? Assignment::whereIn('id', $contextIds)->get()->keyBy('id') : collect([]);
-
-        if ($search = mb_strtolower(trim((string) ($filters['search'] ?? '')))) {
-            $subs = $subs->filter(function ($sub) use ($problemsMap, $activitiesMap, $search) {
-                $pTitle = mb_strtolower((string) ($problemsMap->get($sub->problem_id)?->title ?? ''));
-                $aTitle = mb_strtolower((string) ($activitiesMap->get($sub->context)?->title ?? ''));
-                return str_contains($pTitle, $search) || str_contains($aTitle, $search);
-            })->values();
-        }
 
         $apRows = !empty($contextIds) && !empty($problemIds)
             ? AssignmentProblem::whereIn('assignment_id', $contextIds)->whereIn('problem_id', $problemIds)->get()
@@ -86,27 +180,18 @@ class SubmissionQueryService
         $wsMap = !empty($subIds) ? WorkspaceSubmissionResult::whereIn('submission_id', $subIds)->get()->keyBy('submission_id') : collect([]);
         $regradesMap = ExamRegrade::mapForSubmissions($subs);
 
-        $out = [];
-        foreach ($subs as $sub) {
-            $prob = $problemsMap->get($sub->problem_id);
+        return $subs->map(function (Submission $sub) use ($problemsMap, $activitiesMap, $apMap, $wsMap, $regradesMap) {
             $activity = ($sub->context && $sub->context !== 'Practice') ? $activitiesMap->get($sub->context) : null;
-            $ap = $activity ? ($apMap["{$activity->id}:{$sub->problem_id}"] ?? null) : null;
 
-            $formatted = $this->views->studentRow(
+            return $this->views->studentRow(
                 $sub,
-                $prob,
+                $problemsMap->get($sub->problem_id),
                 $activity,
-                $ap,
+                $activity ? ($apMap["{$activity->id}:{$sub->problem_id}"] ?? null) : null,
                 $wsMap->get($sub->id),
                 $regradesMap->get($sub->id)
             );
-            if ($resultFilter !== '' && ($formatted['result'] ?? '') !== $resultFilter) {
-                continue;
-            }
-            $out[] = $formatted;
-        }
-
-        return $out;
+        })->values()->all();
     }
 
     /** GET /submissions/{id}. */

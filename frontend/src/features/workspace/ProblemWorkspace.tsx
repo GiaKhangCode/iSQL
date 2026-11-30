@@ -145,11 +145,11 @@ export function ProblemWorkspace({ problem }: { problem: Problem }) {
   useEffect(() => {
     if (exam?.enabled || sqlOnly) return;
     let activeRequest = true;
-    if (typeof studentApi.getSubmissions !== "function") {
+    if (typeof studentApi.getSubmissionHistory !== "function") {
       setHistoryLoaded(true);
       return () => { activeRequest = false; };
     }
-    studentApi.getSubmissions({ source, includeQuestionUpdates: true }).then((response) => {
+    studentApi.getSubmissionHistory({ problemId: problem.id, context, source }).then((response) => {
       if (!activeRequest || !Array.isArray(response)) return;
       const matching = (response as Submission[])
         .filter(item => item.problemId === problem.id && item.context === context && [source, source === "Assignments" ? "Assignment" : source === "ExamSession" ? "ExamSession" : "Practice"].includes(item.source))

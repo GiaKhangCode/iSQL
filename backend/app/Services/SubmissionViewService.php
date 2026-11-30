@@ -94,6 +94,7 @@ class SubmissionViewService
             'id'               => (string) $sub->id,
             'problemId'        => (string) $sub->problem_id,
             'problem'          => $prob ? (string) $prob->title : 'Unknown Problem',
+            'problemNumber'    => $prob?->number,
             'topic'            => $prob ? (string) ($prob->topic ?? 'General') : 'General',
             'source'           => (string) ($sub->source ?: 'Practice'),
             'context'          => (string) ($sub->context ?: 'Practice'),

@@ -24,8 +24,9 @@ export const AdminRolesPage: React.FC = () => {
   const [template, setTemplate] = useState<string[] | undefined>();
   const [editorDirty, setEditorDirty] = useState(false);
 
-  const [users, setUsers] = useState<AdminUser[]>([]);
-  const [selectedUserId, setSelectedUserId] = useState("");
+  const [userTotal, setUserTotal] = useState(0);
+  const [selectedUser, setSelectedUser] = useState<AdminUser | null>(null);
+  const selectedUserId = selectedUser?.id || "";
   const [assignment, setAssignment] = useState<UserRoleAssignment | null>(null);
 
   const [loading, setLoading] = useState(true);
@@ -36,13 +37,13 @@ export const AdminRolesPage: React.FC = () => {
 
   useEffect(() => {
     let active = true;
-    Promise.all([roleService.getCatalog(), adminService.getUsers()])
-      .then(([catalog, userList]) => {
+    Promise.all([roleService.getCatalog(), adminService.getUsers({ perPage: 1 })])
+      .then(([catalog, userPage]) => {
         if (!active) return;
         setCustomRoles(catalog.customRoles);
         setSystemRoles(catalog.systemRoles);
         setServerPermissions(catalog.permissions);
-        setUsers(userList);
+        setUserTotal(userPage.total);
         setSelectedRoleId(catalog.customRoles[0]?.id ?? NEW_ROLE);
       })
       .catch((e) => active && setError(getErrorMessage(e)))
@@ -184,7 +185,7 @@ export const AdminRolesPage: React.FC = () => {
         </button>
         <button type="button" role="tab" aria-selected={activeTab === "users"} className={activeTab === "users" ? "is-active" : ""} onClick={() => switchTab("users")}>
           Gán cho người dùng
-          <span className="roles-tab-count">{loading ? "…" : users.length}</span>
+          <span className="roles-tab-count">{loading ? "…" : userTotal}</span>
         </button>
       </div>
 
@@ -219,12 +220,11 @@ export const AdminRolesPage: React.FC = () => {
         </div>
       ) : (
         <UserRoleAssignmentPanel
-          users={users}
           groups={groups}
           systemRoles={systemRoles}
           customRoles={customRoles}
-          selectedUserId={selectedUserId}
-          onSelectUser={setSelectedUserId}
+          selectedUser={selectedUser}
+          onSelectUser={setSelectedUser}
           assignment={assignment}
           onSaveRoles={saveUserRoles}
           onSaveStudentCode={saveStudentCode}

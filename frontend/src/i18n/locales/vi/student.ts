@@ -159,6 +159,7 @@ export const student: Dictionary = {
   "Submission history": "Lịch sử nộp bài",
   "Submitted ↓": "Thời gian nộp ↓",
   "submissions · Newest first": "bài nộp · Mới nhất trước",
+  "submissions · Oldest first": "bài nộp · Cũ nhất trước",
   "Submission pages": "Các trang bài nộp",
   "Selected submission details": "Chi tiết bài nộp đã chọn",
   "Select a submission to view its result and submitted SQL.": "Chọn bài nộp để xem kết quả và SQL đã nộp.",

@@ -5,9 +5,10 @@ namespace App\Services;
 use App\Models\User;
 use App\Mail\ResetPasswordOtpMail;
 use App\Services\Access\AccessControlService;
+use App\Services\Concerns\PaginatesByTime;
 use App\Models\AccessRole;
 use Symfony\Component\HttpKernel\Exception\HttpException;
-use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
@@ -17,6 +18,8 @@ use Carbon\Carbon;
 
 class UserService
 {
+    use PaginatesByTime;
+
     public function __construct(private readonly AccessControlService $access)
     {
     }
@@ -98,11 +101,69 @@ class UserService
     }
 
     /**
-     * Get all users ordered by creation date
+     * Một trang tài khoản. Lọc, tìm, sắp theo ngày tạo và cắt trang đều làm trong SQL.
+     *
+     * $filters: page, perPage, order, search (mọi từ phải khớp mã, tên hoặc email), role (id vai trò),
+     * status, accountType, dateFrom / dateTo (ngày tạo), focus (email: trả về trang chứa tài khoản đó).
+     *
+     * @return array{data: array<int, array<string, mixed>>, total: int, page: int, perPage: int}
      */
-    public function getAllUsers(): Collection
+    public function paginateUsers(array $filters): array
     {
-        return User::with('accessRoles')->orderBy('created_at', 'desc')->get();
+        $query = User::with('accessRoles');
+
+        $terms = preg_split('/\s+/u', trim((string) ($filters['search'] ?? '')), -1, PREG_SPLIT_NO_EMPTY);
+        foreach ($terms as $term) {
+            $query->where(function (Builder $q) use ($term) {
+                foreach (['id', 'name', 'email'] as $column) {
+                    $this->orWhereContains($q, $column, $term);
+                }
+            });
+        }
+
+        if ($role = $filters['role'] ?? null) {
+            $query->whereHas('accessRoles', fn (Builder $q) => $q->where('access_roles.id', $role));
+        }
+        if ($status = $filters['status'] ?? null) {
+            $query->where('status', $status);
+        }
+        if ($accountType = $filters['accountType'] ?? null) {
+            $query->where('account_type', $accountType);
+        }
+        $this->whereVietnamDays($query, 'created_at', $filters['dateFrom'] ?? null, $filters['dateTo'] ?? null);
+
+        $page = $this->paginateByTime($query, 'created_at', $filters, 'email');
+
+        return [
+            'data'    => $page['items']->map(fn (User $user) => $this->formatUserResponse($user))->values()->all(),
+            'total'   => $page['total'],
+            'page'    => $page['page'],
+            'perPage' => $page['perPage'],
+        ];
+    }
+
+    /** Toàn bộ tài khoản dạng CSV (nút "Xuất CSV"), mới nhất trước. */
+    public function exportCsv(): string
+    {
+        $handle = fopen('php://temp', 'r+');
+        fputcsv($handle, ['Name', 'Email', 'Account type', 'Roles', 'Status'], ',', '"', '');
+
+        $users = User::with('accessRoles')->orderByDesc('created_at')->orderByDesc('id')->lazy(500);
+        foreach ($users as $user) {
+            fputcsv($handle, [
+                $user->name,
+                $user->email,
+                $user->account_type,
+                implode('; ', array_column($user->roleSummaries(), 'name')),
+                $user->status ?? 'Active',
+            ], ',', '"', '');
+        }
+
+        rewind($handle);
+        $csv = (string) stream_get_contents($handle);
+        fclose($handle);
+
+        return $csv;
     }
 
     /**

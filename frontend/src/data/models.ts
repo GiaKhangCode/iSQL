@@ -129,6 +129,8 @@ export type Submission = {
   sections?: QueryResult[];
   id: string;
   problemId: string;
+  problem?: string;
+  problemNumber?: number | string | null;
   source: "Practice" | "Assignments" | "ExamSession";
   context: string;
   contextTitle?: string;
@@ -145,6 +147,22 @@ export type Submission = {
   evaluatedScore?: number;
   feedback?: string;
   maxScore?: number;
+};
+
+/** Một trang của GET /api/submissions. */
+export type SubmissionPage = {
+  data: Submission[];
+  total: number;
+  page: number;
+  perPage: number;
+};
+
+/** GET /api/submissions/summary; đếm trên các lần nộp chính thức. */
+export type SubmissionSummary = {
+  total: number;
+  decided: number;
+  accepted: number;
+  recent: Submission[];
 };
 
 export type Deadline = {

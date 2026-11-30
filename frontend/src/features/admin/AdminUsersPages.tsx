@@ -1,14 +1,15 @@
 import { Select } from "@/shared/ui/Select";
 import { useListOrder } from "@/shared/components/ListSortSelect";
 import { useListDateFilters } from "@/shared/components/ListDateFilters";
-import { matchesListSearch } from "@/shared/lib/listSearch";
 import { Table, TableRow } from "@/shared/ui/Table";
 import { TranslatedText } from "@/shared/ui/TranslatedText";
 import { useLanguage } from "@/shared/context/LanguageContext";
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { Dialog, ErrorState, Status, Loading } from "@/shared/ui/ui";
-import { adminService, userRoleNames, type AdminUser, type RoleOption } from "@/features/admin/adminService";
+import { adminService, userRoleNames, type AdminUser, type RoleOption, type UserPage } from "@/features/admin/adminService";
+import { useDebounced } from "@/shared/hooks/useDebounced";
+import { ApiError } from "@/shared/api/apiClient";
 import { ListFilter, Upload, Download } from "lucide-react";
 import { TeacherListFilters } from "@/shared/components/TeacherListFilters";
 import { TeacherListPagination } from "@/shared/components/TeacherListPagination";
@@ -21,7 +22,6 @@ export function AdminUsersPage() {
   const { t: tr } = useLanguage("admin");
   const location = useLocation();
   const navigate = useNavigate();
-  const [users, setUsers] = useState<AdminUser[]>([]);
   const [selectedEmail, setSelectedEmail] = useState("");
   const order = useListOrder();
   const dates = useListDateFilters();
@@ -29,89 +29,92 @@ export function AdminUsersPage() {
   const [roleFilter, setRoleFilter] = useState("All roles");
   const [roleOptions, setRoleOptions] = useState<RoleOption[]>([]);
   const [statusFilter, setStatusFilter] = useState("All statuses");
-  const [page, setPage] = useState(1);
   const [actionsTarget, setActionsTarget] = useState<HTMLDivElement | null>(null);
   const tableScrollRef = useRef<HTMLDivElement>(null);
   const pageSize = 15;
   const [dialog, setDialog] = useState(false);
   const [bulkImportDialog, setBulkImportDialog] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [response, setResponse] = useState<UserPage | null>(null);
   const [pendingRole, setPendingRole] = useState<string | null>(null);
   const [loadError, setLoadError] = useState("");
+  const [reloadKey, setReloadKey] = useState(0);
+  const search = useDebounced(query.trim());
+  // The page belongs to one set of filters: changing a filter starts again at page 1.
+  const filterKey = JSON.stringify([search, roleFilter, statusFilter, dates.key, order.value]);
+  const [pageState, setPageState] = useState({ key: filterKey, page: 1 });
+  const page = pageState.key === filterKey ? pageState.page : 1;
+  const setPage = (next: number) => setPageState({ key: filterKey, page: next });
+  /** Account to jump to on the next load (coming back from editing, or just created). */
+  const focusEmail = useRef((location.state as { selectedEmail?: string } | null)?.selectedEmail || "");
 
   useEffect(() => {
-    setPage(1);
-  }, [dates.key, order.value]);
-
-  useEffect(() => {
-    adminService.getUsers().then(data => {
-      setUsers(data);
-      if (data.length > 0) {
-        setSelectedEmail(current => current || data[0].email);
-      }
-      setLoading(false);
-    }).catch(err => {
-      setLoadError(err instanceof Error ? err.message : "Failed to load users.");
-      setLoading(false);
-    });
-
     adminService.getRoleOptions().then(setRoleOptions).catch(() => setRoleOptions([]));
+    if (location.state) window.history.replaceState({}, document.title);
   }, []);
 
-  const filteredRows = useMemo(() => users.filter((user) => {
-    const matchesQuery = matchesListSearch(query, user.id, user.name, user.email);
-    return dates.matches(user) && matchesQuery && (roleFilter === "All roles" || (user.roles || []).some((role) => role.id === roleFilter)) && (statusFilter === "All statuses" || user.status === statusFilter);
-  }), [users, query, roleFilter, statusFilter, dates.key]);
-
-  const filtered = order.apply(filteredRows, item => item.id || "");
-  const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
-  const currentPage = Math.min(page, pageCount);
-  const firstIndex = (currentPage - 1) * pageSize;
-  const pageUsers = filtered.slice(firstIndex, firstIndex + pageSize);
-  const selected = pageUsers.find((user) => user.email === selectedEmail) || pageUsers[0];
-
   useEffect(() => {
-    if (loading) return;
-    const state = location.state as { selectedEmail?: string; notice?: string } | null;
-    if (state?.selectedEmail) {
-      setSelectedEmail(state.selectedEmail);
-      const userIndex = filtered.findIndex(user => user.email === state.selectedEmail);
-      if (userIndex >= 0) setPage(Math.floor(userIndex / pageSize) + 1);
-    }
-    if (state) window.history.replaceState({}, document.title);
-  }, [location.state, loading]);
+    let active = true;
+    const focus = focusEmail.current;
+    adminService.getUsers({
+      page, perPage: pageSize, search,
+      role: roleFilter === "All roles" ? "" : roleFilter,
+      status: statusFilter === "All statuses" ? "" : statusFilter,
+      dateFrom: dates.created.from, dateTo: dates.created.to,
+      order: order.value === "ascending" ? "asc" : "desc",
+      focus: focus || undefined,
+    }).then(result => {
+      if (!active) return;
+      setLoadError("");
+      setResponse(result);
+      if (focus) {
+        focusEmail.current = "";
+        setPage(result.page);
+        setSelectedEmail(focus);
+      }
+    }).catch(err => {
+      if (active) setLoadError(err instanceof Error ? err.message : "Failed to load users.");
+    });
+    return () => { active = false; };
+  }, [filterKey, page, reloadKey]);
+
+  const pageUsers = response?.data ?? [];
+  const total = response?.total ?? 0;
+  const currentPage = response?.page ?? page;
+  const pageCount = Math.max(1, Math.ceil(total / pageSize));
+  const firstIndex = (currentPage - 1) * pageSize;
+  const selected = pageUsers.find((user) => user.email === selectedEmail) || pageUsers[0];
+  const filtering = Boolean(search || dates.created.from || dates.created.to) || roleFilter !== "All roles" || statusFilter !== "All statuses";
 
   useEffect(() => {
     setPendingRole(null);
   }, [selected?.email]);
 
   useEffect(() => {
-    setPage(1);
-    setSelectedEmail("");
-  }, [query, roleFilter, statusFilter]);
-
-  useEffect(() => {
     tableScrollRef.current?.scrollTo({ top: 0 });
-  }, [currentPage, query, roleFilter, statusFilter]);
+  }, [currentPage, filterKey]);
 
   async function handleUpdateAccountType(userToUpdate: AdminUser, newType: AdminUser["account_type"]) {
     try {
       const updated = await adminService.updateUser(userToUpdate.email, { account_type: newType });
-      setUsers(all => all.map(u => u.email === updated.email ? updated : u));
+      setResponse(current => current && { ...current, data: current.data.map(u => u.email === updated.email ? updated : u) });
       notify.success(tr("Account type updated"), updated.name);
     } catch (err: any) {
       notify.fail(tr("Failed to update account type"), err, tr);
     }
   }
 
-  function exportCsv() {
-    const csv = ["Name,Email,Account type,Roles,Status", ...users.map((u) => [u.name, u.email, u.account_type, `"${(u.roles || []).map((role) => role.name).join("; ")}"`, u.status].join(","))].join("\n");
-    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "uit-sql-users.csv";
-    link.click();
-    URL.revokeObjectURL(url);
+  async function exportCsv() {
+    try {
+      const csv = await adminService.exportUsers();
+      const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "uit-sql-users.csv";
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      notify.fail(tr("Could not export users"), err, tr);
+    }
   }
 
   const chooseUser = (user: AdminUser) => {
@@ -122,7 +125,7 @@ export function AdminUsersPage() {
     }
   };
 
-  if (loading) {
+  if (!response && !loadError) {
     return (
       <section className="teacher-page teacher-list-page compact-teacher-exam-sessions admin-users-page">
         <h1 className="sr-only"><TranslatedText>{tr("Users")}</TranslatedText></h1>
@@ -143,7 +146,7 @@ export function AdminUsersPage() {
         <ErrorState
           title={tr("Could not load users")}
           message={tr(loadError)}
-          onRetry={() => window.location.reload()}
+          onRetry={() => { setLoadError(""); setReloadKey(key => key + 1); }}
         />
       </section>
     );
@@ -157,7 +160,7 @@ export function AdminUsersPage() {
           <TeacherListFilters
             order={order}
             dates={dates}
-            suggestions={filtered.map((user, index) => ({
+            suggestions={pageUsers.map((user, index) => ({
               id: user.id || String(index),
               title: user.name,
               value: user.email,
@@ -183,7 +186,7 @@ export function AdminUsersPage() {
                   type="button"
                   className="button admin-action-btn"
                   onClick={exportCsv}
-                  disabled={users.length === 0}
+                  disabled={!response}
                 >
                   <Download size={14} aria-hidden="true" />
                   <TranslatedText>{tr("Export CSV")}</TranslatedText>
@@ -262,10 +265,10 @@ export function AdminUsersPage() {
                     <td data-label={tr("LAST ACTIVE")}>{user.lastActive || "—"}</td>
                   </TableRow>
                 ))}
-                {!filtered.length && (
+                {!pageUsers.length && (
                   <tr>
                     <td className="teacher-empty-row" colSpan={5}>
-                      <TranslatedText>{users.length === 0 ? tr("No accounts yet") : tr("No matching accounts")}</TranslatedText>
+                      <TranslatedText>{filtering ? tr("No matching accounts") : tr("No accounts yet")}</TranslatedText>
                     </td>
                   </tr>
                 )}
@@ -276,8 +279,8 @@ export function AdminUsersPage() {
             summary={
               <>
                 <TranslatedText>{tr("Showing")}</TranslatedText>{" "}
-                {filtered.length ? firstIndex + 1 : 0}–{firstIndex + pageUsers.length}{" "}
-                <TranslatedText>{tr("of")}</TranslatedText> {filtered.length}{" "}
+                {total ? firstIndex + 1 : 0}–{firstIndex + pageUsers.length}{" "}
+                <TranslatedText>{tr("of")}</TranslatedText> {total}{" "}
                 <TranslatedText>{tr("accounts")}</TranslatedText>
               </>
             }
@@ -374,9 +377,9 @@ export function AdminUsersPage() {
         <AddUserDialog
           onClose={() => setDialog(false)}
           onAdd={(user) => {
-            setUsers((all) => [user, ...all]);
+            focusEmail.current = user.email;
             setSelectedEmail(user.email);
-            setPage(1);
+            setReloadKey(key => key + 1);
             setDialog(false);
             notify.success(tr(`${user.name} was added successfully.`));
           }}
@@ -387,7 +390,7 @@ export function AdminUsersPage() {
           onClose={() => setBulkImportDialog(false)}
           onSuccess={() => {
             setBulkImportDialog(false);
-            adminService.getUsers().then(setUsers);
+            setReloadKey(key => key + 1);
           }}
         />
       )}
@@ -412,16 +415,16 @@ export function AdminEditAccountPage() {
   const [confirmDeactivationSave, setConfirmDeactivationSave] = useState(false);
 
   useEffect(() => {
-    adminService.getUsers().then(users => {
-      const found = users.find(u => u.email === email);
-      if (found) {
-        setCurrentUser(found);
-        setName(found.name);
-        setAccountEmail(found.email);
-        setAccountType(found.account_type);
-        setStatus(found.status);
-      }
-    }).catch(err => setLoadError(err instanceof Error ? err.message : "Could not load account.")).finally(() => setLoading(false));
+    adminService.getUser(email).then(found => {
+      setCurrentUser(found);
+      setName(found.name);
+      setAccountEmail(found.email);
+      setAccountType(found.account_type);
+      setStatus(found.status);
+    }).catch(err => {
+      // 404 leaves currentUser empty, which renders "Account not found".
+      if (!(err instanceof ApiError && err.status === 404)) setLoadError(err instanceof Error ? err.message : "Could not load account.");
+    }).finally(() => setLoading(false));
   }, [email]);
 
   if (loading) return <div className="admin-page"><Loading variant="form" sidebar={false} label={tr("Loading account…")} /></div>;

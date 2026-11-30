@@ -61,9 +61,35 @@ export type SandboxSummary = {
   openActivities: string[];
 };
 
+export type UserFilters = {
+  page?: number; perPage?: number; order?: "asc" | "desc"; search?: string; role?: string; status?: string;
+  accountType?: string; dateFrom?: string; dateTo?: string;
+  /** Email: return the page that contains this account. */
+  focus?: string;
+};
+export type UserPage = { data: AdminUser[]; total: number; page: number; perPage: number };
+
 export const adminService = {
-  async getUsers(): Promise<AdminUser[]> {
-    return apiFetch("/api/admin/users");
+  /** One page of accounts; filtering, searching and sorting (by creation date) happen on the server. */
+  async getUsers(filters: UserFilters = {}): Promise<UserPage> {
+    const params = new URLSearchParams();
+    const entries = {
+      page: filters.page, per_page: filters.perPage, order: filters.order, search: filters.search, role: filters.role,
+      status: filters.status, account_type: filters.accountType, date_from: filters.dateFrom, date_to: filters.dateTo, focus: filters.focus,
+    };
+    Object.entries(entries).forEach(([key, value]) => { if (value) params.append(key, String(value)); });
+    const qs = params.toString();
+    return apiFetch(qs ? `/api/admin/users?${qs}` : "/api/admin/users");
+  },
+
+  /** One account by id or email; rejects with status 404 when it does not exist. */
+  async getUser(idOrEmail: string): Promise<AdminUser> {
+    return apiFetch(`/api/admin/users/${encodeURIComponent(idOrEmail)}`);
+  },
+
+  /** Every account as CSV text. */
+  async exportUsers(): Promise<string> {
+    return apiFetch("/api/admin/users/export");
   },
 
   /** Roles selectable when creating an account, sorted by name. */

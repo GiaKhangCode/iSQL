@@ -1,7 +1,7 @@
 import { matchesListSearch } from "@/shared/lib/listSearch";
 import { apiFetch } from "@/shared/api/apiClient";
 import { storage } from "@/shared/api/storage";
-import type { Assignment, ExamSession, Deadline, ExpectedOutputSample, WorkspacePart } from "@/data/models";
+import type { Assignment, ExamSession, Deadline, ExpectedOutputSample, WorkspacePart, Submission, SubmissionPage, SubmissionSummary } from "@/data/models";
 import type { WorkspaceDatabaseState } from "@/shared/types/workspaceDatabase";
 import { localDate, localTime, parseServerDateTime } from "@/shared/lib/datetime/serverDateTime";
 import type { QueryResult } from "@/shared/types/queryResult";
@@ -344,17 +344,29 @@ export const studentApi = {
     return await apiFetch(`/api/problems/trending?range=${encodeURIComponent(range)}`);
   },
 
-  getSubmissions: async (filters: { search?: string; result?: string; source?: string; includeQuestionUpdates?: boolean } = {}) => {
+  getSubmissions: async (filters: {
+    page?: number; perPage?: number; order?: "asc" | "desc"; search?: string; result?: string; source?: string;
+    context?: string; dateFrom?: string; dateTo?: string; focus?: string;
+  } = {}): Promise<SubmissionPage> => {
     const params = new URLSearchParams();
-    if (filters.search) params.append("search", filters.search);
-    if (filters.result) params.append("result", filters.result);
-    if (filters.source) params.append("source", filters.source);
-    if (filters.includeQuestionUpdates) params.append("include_question_updates", "true");
-    
+    const entries = {
+      page: filters.page, per_page: filters.perPage, order: filters.order, search: filters.search, result: filters.result,
+      source: filters.source, context: filters.context, date_from: filters.dateFrom, date_to: filters.dateTo, focus: filters.focus,
+    };
+    Object.entries(entries).forEach(([key, value]) => { if (value) params.append(key, String(value)); });
+
     const qs = params.toString();
-    const url = qs ? `/api/submissions?${qs}` : "/api/submissions";
-    
-    return await apiFetch(url);
+    return await apiFetch(qs ? `/api/submissions?${qs}` : "/api/submissions");
+  },
+
+  /** Mọi lần nộp (gồm lưu từng câu) của một bài trong một ngữ cảnh, mới nhất trước. */
+  getSubmissionHistory: async (filters: { problemId: string; context: string; source: string }): Promise<Submission[]> => {
+    const params = new URLSearchParams({ problem_id: filters.problemId, context: filters.context, source: filters.source });
+    return await apiFetch(`/api/submissions/history?${params}`);
+  },
+
+  getSubmissionSummary: async (): Promise<SubmissionSummary> => {
+    return await apiFetch("/api/submissions/summary");
   },
 
   getNotifications: async () => {

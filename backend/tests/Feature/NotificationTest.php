@@ -78,9 +78,35 @@ class NotificationTest extends TestCase
 
         $res = $this->getJson('/api/notifications');
 
-        $res->assertOk()->assertJsonCount(2);
-        $this->assertSame([$newer->id, $older->id], array_column($res->json(), 'id'));
-        $this->assertNotContains($others->id, array_column($res->json(), 'id'));
+        $res->assertOk()->assertJsonCount(2, 'data');
+        $this->assertSame([$newer->id, $older->id], array_column($res->json('data'), 'id'));
+        $this->assertNotContains($others->id, array_column($res->json('data'), 'id'));
+    }
+
+    public function test_index_pages_by_cursor_even_when_rows_are_deleted_in_between(): void
+    {
+        $at = now()->startOfSecond();
+        $ids = [];
+        foreach (range(1, 5) as $i) {
+            // Hai dòng trùng thời điểm để kiểm tra khóa phụ.
+            $ids[] = $this->makeNotification($this->userA, ['created_at' => $at->copy()->subMinutes(intdiv($i, 2)), 'is_read' => $i === 1])->id;
+        }
+        Sanctum::actingAs($this->userA);
+
+        $first = $this->getJson('/api/notifications?limit=2')->assertOk()->json();
+        $this->assertCount(2, $first['data']);
+        $this->assertSame(4, $first['unreadCount']);
+        $this->deleteJson('/api/notifications/' . $first['data'][0]['id'])->assertOk();
+
+        $seen = array_column($first['data'], 'id');
+        $cursor = $first['nextCursor'];
+        while ($cursor) {
+            $page = $this->getJson('/api/notifications?limit=2&cursor=' . urlencode($cursor))->assertOk()->json();
+            $seen = array_merge($seen, array_column($page['data'], 'id'));
+            $cursor = $page['nextCursor'];
+        }
+
+        $this->assertEqualsCanonicalizing($ids, $seen);
     }
 
     public function test_index_uses_camel_case_fields_expected_by_frontend(): void
@@ -92,12 +118,12 @@ class NotificationTest extends TestCase
         $res = $this->getJson('/api/notifications');
 
         $res->assertOk()
-            ->assertJsonStructure([['id', 'title', 'message', 'type', 'isRead', 'link', 'createdAt']])
-            ->assertJsonPath('0.isRead', true)
-            ->assertJsonPath('0.link', '/contests');
+            ->assertJsonStructure(['data' => [['id', 'title', 'message', 'type', 'isRead', 'link', 'createdAt']], 'nextCursor', 'unreadCount'])
+            ->assertJsonPath('data.0.isRead', true)
+            ->assertJsonPath('data.0.link', '/contests');
 
         // Tên cột snake_case và user_id không được lộ ra ngoài.
-        $item = $res->json('0');
+        $item = $res->json('data.0');
         $this->assertArrayNotHasKey('is_read', $item);
         $this->assertArrayNotHasKey('created_at', $item);
         $this->assertArrayNotHasKey('user_id', $item);
@@ -334,11 +360,11 @@ class NotificationTest extends TestCase
         Sanctum::actingAs($this->userA);
         $this->getJson('/api/notifications')
             ->assertOk()
-            ->assertJsonCount(1)
-            ->assertJsonPath('0.id', $created->id)
-            ->assertJsonPath('0.isRead', false);
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $created->id)
+            ->assertJsonPath('data.0.isRead', false);
 
         Sanctum::actingAs($this->userB);
-        $this->getJson('/api/notifications')->assertOk()->assertJsonCount(0);
+        $this->getJson('/api/notifications')->assertOk()->assertJsonCount(0, 'data');
     }
 }

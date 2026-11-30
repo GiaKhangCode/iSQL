@@ -319,6 +319,7 @@ export const admin: Dictionary = {
   "E.g. Easy, Medium, Hard...": "Ví dụ: Dễ, Trung bình, Khó...",
   "E.g. DDL - CREATE TABLE...": "Ví dụ: DDL - Tạo bảng (CREATE TABLE)...",
   "Account type updated": "Đã cập nhật loại tài khoản",
+  "Could not export users": "Không xuất được danh sách người dùng",
   "Failed to update account type": "Không cập nhật được loại tài khoản",
   "Could not add this student.": "Không thêm được sinh viên này.",
   "Could not remove this student.": "Không xóa được sinh viên này.",

@@ -16,7 +16,7 @@ const exam={enabled:false,maxSubmissions:3,submissionCounts:{},draft(){},update(
 globalThis.__submitExam=exam;
 const calls=[];
 let failNext=false, pendingResolve;
-globalThis.__submitApi={getDraft:()=>'',saveDraft(){},getPreferences:async()=>({favorites:[]}),getSubmissions:async()=>[],getExamSessionOrExam:async()=>({id:'C',title:'Final SQL Exam session',examType:'classic'}),getExaminations:async()=>[{id:'C',title:'Final SQL Exam session',examType:'classic'}],
+globalThis.__submitApi={getDraft:()=>'',saveDraft(){},getPreferences:async()=>({favorites:[]}),getSubmissionHistory:async()=>[],getExamSessionOrExam:async()=>({id:'C',title:'Final SQL Exam session',examType:'classic'}),getExaminations:async()=>[{id:'C',title:'Final SQL Exam session',examType:'classic'}],
   submitWorkspace:async(id,input)=>{calls.push({type:'mixed',id,input});if(failNext){failNext=false;throw Error('Network unavailable');}if(pendingResolve===null)return new Promise(resolve=>pendingResolve=resolve);return {status:'Accepted',message:'Saved',scoreVisible:true,score:10,maxScore:10,submissionsUsed:1,maxSubmissions:3};},
   submitSolution:async(...args)=>{calls.push({type:'sql',args});return {status:'Accepted',message:'Saved',scoreVisible:true,score:10,maxScore:10,submissionsUsed:1,maxSubmissions:3};}};
 const output=await build({stdin:{contents:`

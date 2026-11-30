@@ -223,11 +223,11 @@ export function SqlWorkspace({ problem, selectedSolutionId, onSolutionChange, on
   useEffect(() => {
     if (embedded || exam?.enabled) return;
     let active = true;
-    if (typeof studentApi.getSubmissions !== "function") {
+    if (typeof studentApi.getSubmissionHistory !== "function") {
       setHistoryLoaded(true);
       return () => { active = false; };
     }
-    studentApi.getSubmissions({ source, includeQuestionUpdates: true }).then((response) => {
+    studentApi.getSubmissionHistory({ problemId: problem.id, context, source }).then((response) => {
       if (!active || !Array.isArray(response)) return;
       const matching = (response as Submission[])
         .filter(item => item.problemId === problem.id && item.context === context && [source, source === "Assignments" ? "Assignment" : source === "ExamSession" ? "ExamSession" : "Practice"].includes(item.source))

@@ -24,7 +24,19 @@ export type ServerNotification = {
   createdAt: string;
 };
 
+/** GET /api/notifications. */
+export type NotificationPage = {
+  data: ServerNotification[];
+  nextCursor: string | null;
+  unreadCount: number;
+};
+
+/** Số mục tối đa giữ trong lịch sử ở trình duyệt. */
+export const HISTORY_LIMIT = 200;
+
 let owner = "", entries: ToastLog[] = [];
+/** Thông báo chưa đọc trên server nhưng chưa tải về máy. */
+let olderUnread = 0;
 const listeners = new Set<() => void>();
 
 function commit(next: ToastLog[]) {
@@ -72,9 +84,19 @@ export const toastHistory = {
   },
   snapshot: () => entries,
   currentOwner: () => owner,
+  olderUnread: () => olderUnread,
+  /** Gọi sau syncServer với tổng số chưa đọc server báo, để chuông đếm cả những mục chưa tải. */
+  syncUnreadCount(total: number) {
+    const loaded = entries.filter(item => item.server && !item.read).length;
+    const next = owner ? Math.max(0, total - loaded) : 0;
+    if (next === olderUnread) return;
+    olderUnread = next;
+    listeners.forEach(listener => listener());
+  },
   setOwner(id: string) {
     if (owner === id) return;
     owner = id;
+    olderUnread = 0;
     let saved: ToastLog[] = [];
     try {
       const value = JSON.parse(storage.get(`toast-history:${id}`) || "[]");
@@ -96,7 +118,7 @@ export const toastHistory = {
     } catch {
       /* Corrupt local history must not interrupt the page. */
     }
-    entries = id ? saved.slice(0, 200) : [];
+    entries = id ? saved.slice(0, HISTORY_LIMIT) : [];
     listeners.forEach(listener => listener());
   },
   add(item: { id: string; title: string; description?: string; variant?: string }) {
@@ -111,7 +133,7 @@ export const toastHistory = {
         path: window.location.pathname,
       },
       ...entries,
-    ].slice(0, 200));
+    ].slice(0, HISTORY_LIMIT));
   },
   syncServer(serverItems: ServerNotification[]) {
     if (!owner || !Array.isArray(serverItems)) return;
@@ -170,7 +192,7 @@ export const toastHistory = {
     if (changed) {
       const next = Array.from(currentMap.values());
       next.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-      commit(next.slice(0, 200));
+      commit(next.slice(0, HISTORY_LIMIT));
     }
   },
   markRead(id: string) {
@@ -192,12 +214,13 @@ export const toastHistory = {
     if (isServer) syncToServer(`/api/notifications/${encodeURIComponent(id)}`, "DELETE");
   },
   clear() {
-    const hasServer = entries.some(item => item.server);
+    const hasServer = olderUnread > 0 || entries.some(item => item.server);
     if (owner) {
       const dismissed = getDismissed(owner);
       entries.forEach(e => dismissed.add(e.id));
       saveDismissed(owner, dismissed);
     }
+    olderUnread = 0;
     commit([]);
     // Xóa hết là đủ; gọi read-all trước khi xóa là thừa vì dữ liệu sắp biến mất.
     if (hasServer) syncToServer("/api/notifications", "DELETE");

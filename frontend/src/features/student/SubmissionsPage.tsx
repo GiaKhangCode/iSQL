@@ -9,12 +9,23 @@ import { studentApi } from "@/features/student/studentApi";
 import { type Submission } from "@/data/models";
 import { SubmissionDetails } from "@/shared/components/SubmissionDetails";
 import { useLoad } from "@/shared/hooks/useLoad";
+import { useDebounced } from "@/shared/hooks/useDebounced";
 import { Empty, ErrorState, Loading, Status } from "@/shared/ui/ui";
 import { submissionTimeLabel } from "@/shared/lib/datetime/serverDateTime";
 import { Layers, ListFilter } from "lucide-react";
 import { TeacherListFilters } from "@/shared/components/TeacherListFilters";
 
 const SUBMISSION_PAGE_SIZE = 15;
+
+/** Số và tên bài toán lấy ngay từ dòng bài nộp; bài đã bị xóa thì không có số. */
+function problemOf(submission: Submission) {
+  const known = submission.problemNumber != null;
+  return {
+    id: submission.problemId,
+    number: known ? submission.problemNumber : "?",
+    title: known ? submission.problem : "Unknown problem",
+  };
+}
 
 export function SubmissionsPage() {
   const order=useListOrder();
@@ -24,48 +35,54 @@ export function SubmissionsPage() {
   const [search, setSearch] = useState("");
   const [result, setResult] = useState("");
   const [source, setSource] = useState("");
-  const [page, setPage] = useState(1);
-  useEffect(()=>setPage(1),[dates.key,order.value]);
   const [params, setParams] = useSearchParams();
+  const context = params.get("context") || "";
   const requestedSubmission = useRef(params.get("submission"));
   const desktopListRef = useRef<HTMLDivElement>(null);
   const mobileListRef = useRef<HTMLDivElement>(null);
+  const query = useDebounced(search.trim());
+  // Trang gắn với bộ lọc: đổi bộ lọc thì tự về trang 1 mà không tải thừa trang cũ.
+  const filterKey = JSON.stringify([query, result, source, context, dates.key, order.value]);
+  const [pageState, setPageState] = useState({ key: filterKey, page: 1 });
+  const page = pageState.key === filterKey ? pageState.page : 1;
+  const setPage = (next: number) => setPageState({ key: filterKey, page: next });
   const { data: response, loading, error, mutate } = useLoad(
-    () => studentApi.getSubmissions({ search, result, source }),
-    [search, result, source],
+    () => studentApi.getSubmissions({
+      page, perPage: SUBMISSION_PAGE_SIZE, search: query, result, source, context,
+      dateFrom: dates.created.from, dateTo: dates.created.to,
+      order: order.value === "ascending" ? "asc" : "desc",
+      focus: requestedSubmission.current || undefined,
+    }),
+    [filterKey, page],
   );
   useEffect(() => {
     const refresh = () => { void mutate(); };
     window.addEventListener("focus", refresh);
     return () => window.removeEventListener("focus", refresh);
   }, [mutate]);
-  const filteredRows: Submission[] | undefined = response?.filter((item: Submission) => !item.questionOnly && (!params.get("context") || item.context===params.get("context")) && dates.matches(item));
-  
-  const data=filteredRows ? order.apply(filteredRows,item=>item.id) : undefined;
-  const { data: problemsList } = useLoad(() => studentApi.getProblems({ includePrivate: true }), []);
-  const pageCount = Math.max(1, Math.ceil((data?.length || 0) / SUBMISSION_PAGE_SIZE));
-  const currentPage = Math.min(page, pageCount);
+  const data = response?.data;
+  const total = response?.total ?? 0;
+  const currentPage = response?.page ?? page;
+  const pageCount = Math.max(1, Math.ceil(total / SUBMISSION_PAGE_SIZE));
   const firstIndex = (currentPage - 1) * SUBMISSION_PAGE_SIZE;
-  const pageSubmissions = (data || []).slice(firstIndex, firstIndex + SUBMISSION_PAGE_SIZE);
-  useEffect(() => {
-    setPage(1);
-  }, [search, source, result]);
   useEffect(() => {
     desktopListRef.current?.scrollTo({ top: 0 });
     mobileListRef.current?.scrollTo({ top: 0 });
-  }, [currentPage, search, source, result, order.value]);
+  }, [currentPage, filterKey]);
   useEffect(() => {
-    if (requestedSubmission.current && data?.length) {
-      const index = data.findIndex(item => item.id === requestedSubmission.current);
+    if (!response) return;
+    const requested = requestedSubmission.current;
+    if (requested) {
       requestedSubmission.current = null;
-      if (index >= 0) {setPage(Math.floor(index / SUBMISSION_PAGE_SIZE) + 1);setSelected(data[index]);return;}
+      setPage(response.page);
+      const match = response.data.find(item => item.id === requested);
+      if (match) {setSelected(match);return;}
     }
-    const visible = (data || []).slice(firstIndex, firstIndex + SUBMISSION_PAGE_SIZE);
-    setSelected((previous) => visible.find((submission: Submission) => submission.id === previous?.id) || visible[0] || null);
-  }, [response, firstIndex, order.value, dates.key]);
+    setSelected((previous) => response.data.find(submission => submission.id === previous?.id) || response.data[0] || null);
+  }, [response]);
   function selectSubmission(submission: Submission) {
     setSelected(submission);
-    setParams({submission:submission.id},{replace:true});
+    setParams(context ? {context, submission:submission.id} : {submission:submission.id},{replace:true});
   }
   return (
     <section className="page submissions-page compact-tables-page compact-student-submissions">
@@ -112,12 +129,8 @@ export function SubmissionsPage() {
                 </tr>
               </thead>
               <tbody>
-                {pageSubmissions.map((s: Submission) => {
-                  const p =
-                    problemsList?.find((p: any) => p.id === s.problemId) || {
-                      number: "?",
-                      title: "Unknown problem",
-                    };
+                {data.map((s: Submission) => {
+                  const p = problemOf(s);
                   return (
                     <TableRow selected={selected?.id === s.id} key={s.id} className={selected?.id === s.id ? "selected" : undefined} onClick={() => selectSubmission(s)}>
                       <td>
@@ -147,12 +160,8 @@ export function SubmissionsPage() {
             aria-busy={loading}
             aria-label={tr("Submission history")}
           >
-            {pageSubmissions.map((s: Submission) => {
-              const p =
-                problemsList?.find((p: any) => p.id === s.problemId) || {
-                  number: "?",
-                  title: "Unknown problem",
-                };
+            {data.map((s: Submission) => {
+              const p = problemOf(s);
               return (
                 <button
                   className={`submission-mobile-row${selected?.id === s.id ? " selected" : ""}`}
@@ -177,7 +186,7 @@ export function SubmissionsPage() {
             })}
           </div>
           <div className="submissions-pagination-footer">
-            <p aria-live="polite"><TranslatedText>{tr("Showing")}</TranslatedText> {firstIndex + 1}–{Math.min(firstIndex + SUBMISSION_PAGE_SIZE, data.length)} <TranslatedText>{tr("of")}</TranslatedText> {data.length} <TranslatedText>{tr("submissions · Newest first")}</TranslatedText></p>
+            <p aria-live="polite"><TranslatedText>{tr("Showing")}</TranslatedText> {firstIndex + 1}–{Math.min(firstIndex + SUBMISSION_PAGE_SIZE, total)} <TranslatedText>{tr("of")}</TranslatedText> {total} <TranslatedText>{tr(order.value === "ascending" ? "submissions · Oldest first" : "submissions · Newest first")}</TranslatedText></p>
             <nav className="submissions-pagination" aria-label={tr("Submission pages")}>
               <button type="button" className="button" disabled={currentPage === 1} onClick={() => setPage(currentPage - 1)}><TranslatedText>{tr("← Previous")}</TranslatedText></button>
               <span><TranslatedText>{tr("Page")}</TranslatedText> {currentPage} <TranslatedText>{tr("of")}</TranslatedText> {pageCount}</span>
@@ -194,13 +203,7 @@ export function SubmissionsPage() {
           key={selected.id}
           inline
           submission={selected}
-          problem={
-            problemsList?.find((p: any) => p.id === selected.problemId) || {
-              number: "?",
-              title: "Unknown problem",
-              id: selected.problemId,
-            }
-          }
+          problem={problemOf(selected)}
           onClose={() => setSelected(null)}
         />
       ) : (
