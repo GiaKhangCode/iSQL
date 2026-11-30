@@ -602,10 +602,16 @@ class ExaminationService
         return $local;
     }
 
-    public function resolveStudentVariantCode(string $studentId, ?string $sessionId, array $problems): string
+    /**
+     * @param \Illuminate\Support\Collection|null $admissions ExamAdmission của ca, khóa theo student_id, khi người gọi
+     *        đã nạp sẵn cho nhiều sinh viên; bỏ trống thì truy vấn cho riêng sinh viên này.
+     */
+    public function resolveStudentVariantCode(string $studentId, ?string $sessionId, array $problems, ?\Illuminate\Support\Collection $admissions = null): string
     {
         if ($sessionId) {
-            $adm = ExamAdmission::where('session_id', $sessionId)->where('student_id', $studentId)->first();
+            $adm = $admissions !== null
+                ? $admissions->get($studentId)
+                : ExamAdmission::where('session_id', $sessionId)->where('student_id', $studentId)->first();
             if ($adm && !empty($adm->variant_code)) {
                 return (string) $adm->variant_code;
             }

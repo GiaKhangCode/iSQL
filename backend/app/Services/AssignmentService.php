@@ -11,6 +11,9 @@ use App\Models\Problem;
 use App\Models\Submission;
 use App\Models\User;
 use App\Services\Access\AccessControlService;
+use App\Services\Concerns\PaginatesByTime;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -18,6 +21,11 @@ use Illuminate\Validation\ValidationException;
 
 class AssignmentService
 {
+    use PaginatesByTime;
+
+    /** Nhãn đối tượng của bài chỉ giao cho sinh viên chọn riêng (không giao theo lớp). */
+    private const SELECTED_STUDENTS_LABEL = 'Selected students';
+
     public function __construct(
         protected NotificationService $notificationService,
         protected AccessControlService $access,
@@ -41,51 +49,220 @@ class AssignmentService
     }
 
     /**
-     * Get all assignments with role-based filtering, optional results scope, and frontend formatting
+     * GET /assignments: một trang bài tập / ca thi người dùng được thấy. Lọc, tìm, sắp xếp và cắt trang làm
+     * trong SQL; phần dựng JSON (tốn nhiều truy vấn cho mỗi dòng) chỉ chạy trên các dòng của trang.
+     *
+     * $filters: kind (assignments|exams), examinationId, classId, className, status (Draft|Scheduled|Open|Closed),
+     * review (awaiting|reviewed), search, dateFrom / dateTo (ngày tạo), sort (created|opens), order, page, perPage.
+     * $filters['scope'] = results: thêm bài của lớp mình dạy và ca mình coi.
+     *
+     * `scopeTotal` và `classOptions` tính trên cả phạm vi (kind, kỳ thi, lớp), không theo các bộ lọc còn lại,
+     * để trang biết "chưa có gì" khác "không khớp bộ lọc" và dựng được danh sách chọn lớp.
+     *
+     * @return array{data: array, total: int, page: int, perPage: int, scopeTotal: int, classOptions: array<int, string>}
      */
-    public function getAllAssignments(User $user, ?string $scope = null): array
+    public function paginateAssignments(User $user, array $filters = []): array
     {
-        $isAdmin = $this->seesEveryAssignment($user);
-        $isInstructor = $this->hasInstructorView($user);
+        $query = $this->visibleAssignments($user, $filters['scope'] ?? null);
 
-        $query = Assignment::with(['classes', 'selectedStudents', 'assignmentProblems.problem']);
+        if ($kind = $filters['kind'] ?? null) {
+            $kind === 'exams' ? $query->whereNotNull('examination_id') : $query->whereNull('examination_id');
+        }
+        if ($examinationId = $filters['examinationId'] ?? null) {
+            $query->where('examination_id', $examinationId);
+        }
+        if ($classId = $filters['classId'] ?? null) {
+            $query->whereHas('classes', fn (Builder $q) => $q->where('classes.id', $classId));
+        }
 
-        if (!$isAdmin) {
-            if ($isInstructor) {
-                if ($scope === 'results') {
-                    // Include assignments where instructor owns, teaches classes, or proctors an exam session
-                    $proctorSessionIds = \App\Models\ExamClassProctor::where('proctor_id', $user->id)
-                        ->pluck('session_id')
-                        ->all();
-                    $query->where(function ($q) use ($user, $proctorSessionIds) {
-                        $q->where('instructor_id', $user->id)
-                          ->orWhereHas('classes', function ($cq) use ($user) {
-                              $cq->where('instructor_id', $user->id);
-                          });
-                        if (!empty($proctorSessionIds)) {
-                            $q->orWhereIn('id', $proctorSessionIds);
-                        }
-                    });
-                } else {
-                    $query->where('instructor_id', $user->id);
+        $scopeTotal = (clone $query)->count();
+        $classOptions = $this->classOptions($query);
+
+        $this->applyListFilters($query, $filters);
+
+        $timeColumn = ($filters['sort'] ?? null) === 'opens' ? 'opens' : 'created_at';
+        $page = $this->paginateByTime($query->with(['classes', 'selectedStudents', 'assignmentProblems.problem']), $timeColumn, $filters);
+
+        return [
+            'data'         => $page['items']->map(fn ($a) => $this->formatAssignmentResponse($a, $user))->values()->all(),
+            'total'        => $page['total'],
+            'page'         => $page['page'],
+            'perPage'      => $page['perPage'],
+            'scopeTotal'   => $scopeTotal,
+            'classOptions' => $classOptions,
+        ];
+    }
+
+    /** Bài tập / ca thi người dùng được thấy: mọi bài, bài của giảng viên, hoặc bài được giao cho sinh viên. */
+    private function visibleAssignments(User $user, ?string $scope): Builder
+    {
+        $query = Assignment::query();
+
+        if ($this->seesEveryAssignment($user)) {
+            return $query;
+        }
+
+        if ($this->hasInstructorView($user)) {
+            if ($scope !== 'results') {
+                return $query->where('instructor_id', $user->id);
+            }
+
+            // Bài mình soạn, bài của lớp mình dạy và ca mình coi thi.
+            $proctorSessionIds = \App\Models\ExamClassProctor::where('proctor_id', $user->id)
+                ->pluck('session_id')
+                ->all();
+
+            return $query->where(function ($q) use ($user, $proctorSessionIds) {
+                $q->where('instructor_id', $user->id)
+                  ->orWhereHas('classes', function ($cq) use ($user) {
+                      $cq->where('instructor_id', $user->id);
+                  });
+                if (!empty($proctorSessionIds)) {
+                    $q->orWhereIn('id', $proctorSessionIds);
                 }
+            });
+        }
+
+        // Sinh viên
+        $classIds = ClassEnrollment::where('student_id', $user->id)->pluck('class_id')->all();
+
+        return $query->where('published', true)
+            ->where(function ($q) use ($user, $classIds) {
+                $q->whereHas('classes', function ($cq) use ($classIds) {
+                    $cq->whereIn('classes.id', $classIds);
+                })->orWhereHas('selectedStudents', function ($sq) use ($user) {
+                    $sq->where('users.id', $user->id);
+                });
+            });
+    }
+
+    /** Tên lớp xuất hiện trong phạm vi, dùng cho ô lọc "Lớp". */
+    private function classOptions(Builder $scope): array
+    {
+        $names = ClassModel::whereIn('id', DB::table('assignment_classes')
+                ->select('class_id')
+                ->whereIn('assignment_id', (clone $scope)->select('assignments.id')))
+            ->distinct()
+            ->orderBy('course')
+            ->pluck('course')
+            ->all();
+
+        if ((clone $scope)->whereDoesntHave('classes')->whereHas('selectedStudents')->exists()) {
+            $names[] = self::SELECTED_STUDENTS_LABEL;
+        }
+
+        return $names;
+    }
+
+    private function applyListFilters(Builder $query, array $filters): void
+    {
+        if ($className = $filters['className'] ?? null) {
+            if ($className === self::SELECTED_STUDENTS_LABEL) {
+                $query->whereDoesntHave('classes')->whereHas('selectedStudents');
             } else {
-                // Student
-                $classIds = ClassEnrollment::where('student_id', $user->id)->pluck('class_id')->all();
-                $query->where('published', true)
-                      ->where(function ($q) use ($user, $classIds) {
-                          $q->whereHas('classes', function ($cq) use ($classIds) {
-                              $cq->whereIn('classes.id', $classIds);
-                          })->orWhereHas('selectedStudents', function ($sq) use ($user) {
-                              $sq->where('users.id', $user->id);
-                          });
-                      });
+                $query->whereHas('classes', fn (Builder $q) => $q->where('classes.course', $className));
             }
         }
 
-        $assignments = $query->orderBy('created_at', 'desc')->get();
+        if ($status = $filters['status'] ?? null) {
+            $this->whereStatus($query, $status);
+        }
 
-        return $assignments->map(fn($a) => $this->formatAssignmentResponse($a, $user))->values()->all();
+        if ($review = $filters['review'] ?? null) {
+            $review === 'awaiting'
+                ? $query->whereExists($this->awaitingReview(...))
+                : $query->whereNotExists($this->awaitingReview(...));
+        }
+
+        $terms = preg_split('/\s+/u', trim((string) ($filters['search'] ?? '')), -1, PREG_SPLIT_NO_EMPTY);
+        foreach ($terms as $term) {
+            $query->where(function (Builder $q) use ($term) {
+                foreach (['id', 'title', 'short_description'] as $column) {
+                    $this->orWhereContains($q, "assignments.{$column}", $term);
+                }
+                $q->orWhereHas('classes', function (Builder $classes) use ($term) {
+                    $classes->where(fn (Builder $c) => $this->orWhereContains($c, 'classes.course', $term));
+                });
+            });
+        }
+
+        $this->whereVietnamDays($query, 'created_at', $filters['dateFrom'] ?? null, $filters['dateTo'] ?? null);
+    }
+
+    /** Cùng thứ tự ưu tiên với trạng thái trong formatAssignmentResponse: Draft, Scheduled, Closed, Open. */
+    private function whereStatus(Builder $query, string $status): void
+    {
+        if ($status === 'Draft') {
+            $query->where(fn ($q) => $q->where('published', false)->orWhereNull('published'));
+
+            return;
+        }
+
+        $now = now();
+        $query->where('published', true);
+
+        if ($status === 'Scheduled') {
+            $query->where('opens', '>', $now);
+
+            return;
+        }
+
+        $query->where(fn ($q) => $q->whereNull('opens')->orWhere('opens', '<=', $now));
+
+        if ($status === 'Closed') {
+            $query->where('closes', '<', $now);
+        } else {
+            $query->where(fn ($q) => $q->whereNull('closes')->orWhere('closes', '>=', $now));
+        }
+    }
+
+    /**
+     * "Chờ chấm" viết bằng SQL, khớp cột `awaiting` của formatAssignmentResponse: có sinh viên thuộc đối tượng mà
+     * lần nộp chính thức MỚI NHẤT của một bài chưa có điểm chấm, hoặc đang chờ phúc khảo.
+     */
+    private function awaitingReview(QueryBuilder $query): void
+    {
+        $official = fn (string $alias) => function (QueryBuilder $q) use ($alias) {
+            $q->selectRaw('1')
+                ->from('workspace_submission_results as w')
+                ->whereColumn('w.submission_id', "{$alias}.id")
+                ->whereRaw("JSON_EXTRACT(w.sections, '$[0]._questionSubmission.part') IS NOT NULL");
+        };
+        $sources = ['Assignments', 'ExamSession', 'Assignment'];
+
+        $query->selectRaw('1')
+            ->from('submissions as s')
+            ->whereColumn('s.context', 'assignments.id')
+            ->whereIn('s.source', $sources)
+            ->whereNotExists($official('s'))
+            ->whereExists(fn (QueryBuilder $q) => $q->selectRaw('1')->from('assignment_problems as ap')
+                ->whereColumn('ap.assignment_id', 'assignments.id')
+                ->whereColumn('ap.problem_id', 's.problem_id'))
+            ->where(function (QueryBuilder $eligible) {
+                $eligible->whereExists(fn (QueryBuilder $q) => $q->selectRaw('1')->from('class_enrollments as e')
+                    ->join('assignment_classes as ac', 'ac.class_id', '=', 'e.class_id')
+                    ->whereColumn('ac.assignment_id', 'assignments.id')
+                    ->whereColumn('e.student_id', 's.user_id'))
+                    ->orWhereExists(fn (QueryBuilder $q) => $q->selectRaw('1')->from('assignment_students as picked')
+                        ->whereColumn('picked.assignment_id', 'assignments.id')
+                        ->whereColumn('picked.student_id', 's.user_id'));
+            })
+            ->whereNotExists(function (QueryBuilder $newer) use ($official, $sources) {
+                $newer->selectRaw('1')->from('submissions as n')
+                    ->whereColumn('n.context', 's.context')
+                    ->whereColumn('n.user_id', 's.user_id')
+                    ->whereColumn('n.problem_id', 's.problem_id')
+                    ->whereColumn('n.submitted_at', '>', 's.submitted_at')
+                    ->whereIn('n.source', $sources)
+                    ->whereNotExists($official('n'));
+            })
+            ->where(function (QueryBuilder $pending) {
+                $pending->whereNull('s.evaluated_score')
+                    ->orWhereExists(fn (QueryBuilder $q) => $q->selectRaw('1')->from('exam_regrades as r')
+                        ->whereColumn('r.activity_id', 's.context')
+                        ->whereColumn('r.student_id', 's.user_id')
+                        ->whereNull('r.completed_at'));
+            });
     }
 
     /**
@@ -497,7 +674,55 @@ class AssignmentService
     /**
      * Get submission summaries for teacher oversight and grading
      */
-    public function getAssignmentSubmissions(string $assignmentId, User $user): array
+    /**
+     * GET /assignments/{id}/submissions: một trang bảng kết quả của hoạt động (mỗi sinh viên một dòng cho mỗi bài,
+     * gồm cả người chưa nộp). Bảng phải dựng đủ ở server vì mã đề và trạng thái tính bằng PHP; chỉ phần trả về
+     * được cắt trang. `classes`, `variants` và `stats` tính trên cả bảng.
+     *
+     * $filters: page, perPage, search (tên, MSSV hoặc tên bài), className, variant, status.
+     */
+    public function paginateAssignmentSubmissions(string $assignmentId, User $user, array $filters = []): array
+    {
+        $rows = $this->getAssignmentSubmissions($assignmentId, $user);
+        $all = collect($rows);
+
+        $term = mb_strtolower(trim((string) ($filters['search'] ?? '')));
+        $matched = $all->filter(function (array $row) use ($filters, $term) {
+            return ($term === '' || str_contains(mb_strtolower("{$row['student']} {$row['studentCode']} {$row['problem']}"), $term))
+                && (empty($filters['className']) || $row['className'] === $filters['className'])
+                && (empty($filters['variant']) || $row['variantCode'] === $filters['variant'])
+                && (empty($filters['status']) || $row['status'] === $filters['status']);
+        })->values();
+
+        $perPage = max(1, min(100, (int) ($filters['perPage'] ?? 15)));
+        $page = min(max(1, (int) ($filters['page'] ?? 1)), max(1, (int) ceil($matched->count() / $perPage)));
+        $options = fn (string $key) => $all->pluck($key)->filter()->unique()->sort(SORT_NATURAL)->values()->all();
+
+        // Điểm trung bình tính trên sinh viên đã nộp, mỗi người là tổng điểm các bài.
+        $byStudent = $all->groupBy('studentId');
+        $submitted = $byStudent->filter(fn ($own) => $own->contains(fn ($row) => $row['id'] !== null));
+
+        return [
+            'data'            => $matched->forPage($page, $perPage)->values()->all(),
+            'total'           => $matched->count(),
+            'page'            => $page,
+            'perPage'         => $perPage,
+            'classes'         => $options('className'),
+            'variants'        => $options('variantCode'),
+            'multipleProblems' => $all->pluck('problemId')->unique()->count() > 1,
+            'stats'           => [
+                'rows'        => $all->count(),
+                'submitted'   => $submitted->count(),
+                'unsubmitted' => $byStudent->count() - $submitted->count(),
+                'average'     => $submitted->count() > 0
+                    ? round($submitted->sum(fn ($own) => $own->whereNotNull('id')->sum('score')) / $submitted->count(), 1)
+                    : 0,
+            ],
+        ];
+    }
+
+    /** Toàn bộ dòng của bảng kết quả, đã kiểm tra quyền và giới hạn theo phạm vi lớp. */
+    protected function getAssignmentSubmissions(string $assignmentId, User $user): array
     {
         $assignment = Assignment::with(['classes', 'selectedStudents', 'assignmentProblems.problem'])->findOrFail($assignmentId);
 
@@ -562,15 +787,6 @@ class AssignmentService
             }
         }
 
-        $resolveStudentMeta = function (string $studentId, ?string $email) use ($examService, $assignment, $problemsPayload, $studentClassMap, $classesMap) {
-            $code = $examService->studentCode($email, $studentId);
-            $cid = $studentClassMap[$studentId] ?? null;
-            $cObj = $cid ? $classesMap->get($cid) : null;
-            $cName = $cObj ? ($cObj->practice_class ?: $cObj->course ?: $cObj->id) : 'Thí sinh tự do';
-            $vCode = $examService->resolveStudentVariantCode($studentId, $assignment->id, $problemsPayload);
-            return [$code, $cName, $vCode];
-        };
-
         $submissionsQuery = Submission::where('context', $assignment->id)
             ->whereIn('problem_id', $problemIds)
             ->whereIn('source', ['Assignments', 'ExamSession', 'Assignment'])
@@ -588,7 +804,33 @@ class AssignmentService
             ->orderByDesc('score')
             ->orderByDesc('submitted_at')
             ->orderByDesc('id')
-            ->get();
+            // Không đọc query_text: bảng kết quả không hiển thị mã đã nộp.
+            ->get(['id', 'user_id', 'problem_id', 'context', 'score', 'evaluated_score', 'submitted_at']);
+
+        $enrolled = DB::table('class_enrollments')->whereIn('class_id', $classIds)->pluck('student_id')->all();
+        $selected = $assignment->selectedStudents->pluck('id')->all();
+        $eligibleIds = array_values(array_unique(array_merge($enrolled, $selected)));
+
+        if ($allowedPracticalStudentIds !== null) {
+            $eligibleIds = array_values(array_intersect($eligibleIds, $allowedPracticalStudentIds));
+        }
+
+        // MSSV và mã đề đã phát của mọi sinh viên trong bảng, nạp một lần.
+        $studentIds = array_values(array_unique(array_merge($eligibleIds, $submissions->pluck('user_id')->all())));
+        $identities = \App\Models\StudentIdentity::whereIn('user_id', $studentIds)->get()->keyBy('user_id');
+        $admissions = \App\Models\ExamAdmission::where('session_id', $assignment->id)
+            ->whereIn('student_id', $studentIds)
+            ->get()
+            ->keyBy('student_id');
+
+        $resolveStudentMeta = function (string $studentId, ?string $email) use ($examService, $assignment, $problemsPayload, $studentClassMap, $classesMap, $identities, $admissions) {
+            $code = $identities->get($studentId)?->student_code ?: $examService->studentCode($email);
+            $cid = $studentClassMap[$studentId] ?? null;
+            $cObj = $cid ? $classesMap->get($cid) : null;
+            $cName = $cObj ? ($cObj->practice_class ?: $cObj->course ?: $cObj->id) : 'Thí sinh tự do';
+            $vCode = $examService->resolveStudentVariantCode($studentId, $assignment->id, $problemsPayload, $admissions);
+            return [(string) $code, $cName, $vCode];
+        };
 
         $problemsMap = $problemItems->keyBy('problem_id');
         $usersMap = User::whereIn('id', $submissions->pluck('user_id')->unique())->get()->keyBy('id');
@@ -644,17 +886,7 @@ class AssignmentService
         usort($result, fn ($a, $b) => strcmp((string) $b['submittedAt'], (string) $a['submittedAt']));
 
         // Add eligible students who have not submitted yet
-        $eligibleIds = [];
-
-        $enrolled = DB::table('class_enrollments')->whereIn('class_id', $classIds)->pluck('student_id')->all();
-        $selected = $assignment->selectedStudents->pluck('id')->all();
-        $eligibleIds = array_values(array_unique(array_merge($enrolled, $selected)));
-
-        if ($allowedPracticalStudentIds !== null) {
-            $eligibleIds = array_values(array_intersect($eligibleIds, $allowedPracticalStudentIds));
-        }
-
-        $eligibleUsers = User::whereIn('id', $eligibleIds)->get()->keyBy('id');
+        $eligibleUsers = User::whereIn('id', $eligibleIds)->orderBy('name')->orderBy('id')->get()->keyBy('id');
         foreach ($eligibleUsers as $studentId => $student) {
             [$studentCode, $className, $variantCode] = $resolveStudentMeta((string) $studentId, $student->email);
             foreach ($problemItems as $ap) {
@@ -1016,7 +1248,7 @@ class AssignmentService
         if (!empty($classNames)) {
             $classStr = implode(', ', $classNames);
         } elseif (!empty($studentEmails)) {
-            $classStr = 'Selected students';
+            $classStr = self::SELECTED_STUDENTS_LABEL;
         } else {
             $classStr = 'No classes';
         }
@@ -1056,7 +1288,7 @@ class AssignmentService
                 $latestSubsQuery->whereIn('user_id', array_keys($eligibleUserMap));
             }
 
-            $latestSubs = $latestSubsQuery->get(['id', 'user_id', 'problem_id', 'score', 'evaluated_score']);
+            $latestSubs = $latestSubsQuery->get(['id', 'user_id', 'problem_id', 'context', 'score', 'evaluated_score']);
 
             $subIds = $latestSubs->pluck('id')->all();
             $pendingRegrades = \App\Models\ExamRegrade::mapForSubmissions($latestSubs)

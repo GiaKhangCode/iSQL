@@ -1,6 +1,6 @@
 import { apiFetch } from "@/shared/api/apiClient";
 import type { TeacherClass, TeacherClassMember, TeacherStageExercise, TeacherSqlSolution } from "@/data/teacherTypes";
-import type { TeacherSubmissionDetail, TeacherSubmissionSummary, ReviewResult } from "@/data/submissionReview";
+import type { TeacherSubmissionDetail, ReviewResult, ActivityResultsData } from "@/data/submissionReview";
 import type { WorkspacePart } from "@/data/models";
 import type { Examination, ExaminationPlan } from "@/data/examinations";
 
@@ -47,6 +47,33 @@ export interface TeacherDatabaseLibraryEntryInput {
   createTableSql: string;
   datasets: TeacherDatabaseLibraryDataset[];
 }
+
+export type AssignmentListFilters = {
+  /** "results": also activities of classes the user teaches and sessions they proctor. */
+  scope?: "results";
+  kind?: "assignments" | "exams";
+  examinationId?: string;
+  classId?: string;
+  className?: string;
+  status?: "Draft" | "Scheduled" | "Open" | "Closed" | "";
+  review?: "awaiting" | "reviewed" | "";
+  search?: string;
+  dateFrom?: string;
+  dateTo?: string;
+  sort?: "created" | "opens";
+  order?: "asc" | "desc";
+  page?: number;
+  perPage?: number;
+};
+export type AssignmentPage = {
+  data: any[];
+  total: number;
+  page: number;
+  perPage: number;
+  /** Rows in the scope (kind, examination, class) before the other filters. */
+  scopeTotal: number;
+  classOptions: string[];
+};
 
 export const teacherService = {
   async getExaminations(): Promise<Examination[]> { return apiFetch("/api/examinations"); },
@@ -162,8 +189,18 @@ export const teacherService = {
     });
   },
 
-  async getAssignments(): Promise<any[]> {
-    return apiFetch("/api/assignments");
+  /** One page of assignments / exam sessions; filtering, searching and sorting happen on the server. */
+  async getAssignments(filters: AssignmentListFilters = {}): Promise<AssignmentPage> {
+    const params = new URLSearchParams();
+    const entries = {
+      scope: filters.scope, kind: filters.kind, examination_id: filters.examinationId, class_id: filters.classId,
+      class_name: filters.className, status: filters.status, review: filters.review, search: filters.search,
+      date_from: filters.dateFrom, date_to: filters.dateTo, sort: filters.sort, order: filters.order,
+      page: filters.page, per_page: filters.perPage,
+    };
+    Object.entries(entries).forEach(([key, value]) => { if (value) params.append(key, String(value)); });
+    const qs = params.toString();
+    return apiFetch(qs ? `/api/assignments?${qs}` : "/api/assignments");
   },
 
   async getStatistics(filters: {
@@ -202,11 +239,6 @@ export const teacherService = {
     filters.classIds.forEach(id => params.append("class_ids[]", id));
     filters.activityIds.forEach(id => params.append("activity_ids[]", id));
     return apiFetch(`/api/office/statistics?${params}`);
-  },
-
-  /** Activities the user owns plus those they grade as a class's practice instructor or regrader (results tab). */
-  async getResultActivities(): Promise<any[]> {
-    return apiFetch("/api/assignments?scope=results");
   },
 
   async getAudienceCount(audienceType: "classes", classIds: string[], studentEmails:string[]=[]): Promise<{ eligibleStudents: number; individualStudents?: number; overlappingStudents?: number; resolvedStudentEmails?:string[]; coveredIndividuals?:{id:string;name:string;email:string;studentNumber:string;classes:string[]}[] }> {
@@ -285,8 +317,18 @@ export const teacherService = {
     });
   },
 
-  async getAssignmentSubmissions(assignmentId: string): Promise<TeacherSubmissionSummary[]> {
-    return apiFetch(`/api/assignments/${encodeURIComponent(assignmentId)}/submissions`);
+  async getAssignmentSubmissions(
+    assignmentId: string,
+    filters: { page?: number; perPage?: number; search?: string; className?: string; variant?: string; status?: string } = {},
+  ): Promise<ActivityResultsData> {
+    const params = new URLSearchParams();
+    const entries = {
+      page: filters.page, per_page: filters.perPage, search: filters.search, class: filters.className,
+      variant: filters.variant, status: filters.status,
+    };
+    Object.entries(entries).forEach(([key, value]) => { if (value) params.append(key, String(value)); });
+    const qs = params.toString();
+    return apiFetch(`/api/assignments/${encodeURIComponent(assignmentId)}/submissions${qs ? `?${qs}` : ""}`);
   },
 };
 

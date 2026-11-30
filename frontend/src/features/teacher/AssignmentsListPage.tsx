@@ -3,11 +3,13 @@ import { useListDateFilters } from "@/shared/components/ListDateFilters";
 import { Table, TableRow } from "@/shared/ui/Table";
 import { TranslatedText } from "@/shared/ui/TranslatedText";
 import { useLanguage } from "@/shared/context/LanguageContext";
-import { useMemo, useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef } from "react";
+import { useDebounced } from "@/shared/hooks/useDebounced";
+import { useServerPage } from "@/shared/hooks/useServerPage";
 import { Link, useNavigate } from "react-router-dom";
 import { Dialog } from "@/shared/ui/ui";
 import { teacherService } from "@/shared/api/teacherService";
-import { AssignmentFilters, assignmentClassNames, matchesAssignmentSearch } from "@/features/teacher/filters/AssignmentFilters";
+import { AssignmentFilters } from "@/features/teacher/filters/AssignmentFilters";
 import { TeacherListLoading } from "@/shared/components/TeacherListLoading";
 import { TeacherListPagination } from "@/shared/components/TeacherListPagination";
 import "@/styles/problem-library-filters.css";
@@ -17,48 +19,39 @@ import { notify } from "@/shared/ui/notify";
 
 type AssignmentRow = { id: string; title: string; classes: string; createdAt?: string; problems: number; closes?: string | null; submitted: string; eligibleStudents: number; status: "Open" | "Scheduled" | "Closed" | "Draft" };
 
+const PAGE_SIZE = 15;
+
 export function AssignmentsListPage() {
   const order=useListOrder();
   const dates=useListDateFilters();
   const { t: tr, locale } = useLanguage("teacher");
   const navigate = useNavigate();
-  const [assignments, setAssignments] = useState<AssignmentRow[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState("");
-  
-  useEffect(() => {
-    async function loadAssignments() {
-      try {
-        const data = await teacherService.getAssignments();
-        setAssignments(data.filter((item: any) => !item.isExamSession));
-      } catch(e) {
-        setLoadError(e instanceof Error ? e.message : "Could not load assignments.");
-      } finally {
-        setLoading(false);
-      }
-    }
-    loadAssignments();
-  }, []);
   const [search, setSearch] = useState("");
   const [classFilter, setClassFilter] = useState("All classes");
   const [statusFilter, setStatusFilter] = useState("All statuses");
   const [selectedAssignmentId, setSelectedAssignmentId] = useState("");
   const [filterActionsTarget, setFilterActionsTarget] = useState<HTMLDivElement | null>(null);
-  const [page, setPage] = useState(1);
-  useEffect(()=>setPage(1),[dates.key,order.value]);
   const tableScrollRef = useRef<HTMLDivElement>(null);
   const [confirmAssignment, setConfirmAssignment] = useState<AssignmentRow | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
-  const filteredRows = useMemo(() => assignments.filter((item) =>
-    dates.matches(item) && matchesAssignmentSearch(item, search) &&
-    (classFilter === "All classes" || assignmentClassNames(item.classes).includes(classFilter)) &&
-    (statusFilter === "All statuses" || item.status === statusFilter),
-  ), [assignments, search, classFilter, statusFilter, dates.key]);
-  const filtered = order.apply(filteredRows, item => item.createdAt || item.title || "");
-  const pageCount = Math.max(1, Math.ceil(filtered.length / 15));
-  const currentPage = Math.min(page, pageCount);
-  const firstIndex = (currentPage - 1) * 15;
-  const pageAssignments = filtered.slice(firstIndex, firstIndex + 15);
+  const query = useDebounced(search.trim());
+  const filterKey = JSON.stringify([query, classFilter, statusFilter, dates.key, order.value]);
+  const { response, error: loadError, page, setPage, reload } = useServerPage(
+    requested => teacherService.getAssignments({
+      kind: "assignments", page: requested, perPage: PAGE_SIZE, search: query,
+      className: classFilter === "All classes" ? "" : classFilter,
+      status: statusFilter === "All statuses" ? "" : statusFilter as AssignmentRow["status"],
+      dateFrom: dates.created.from, dateTo: dates.created.to,
+      order: order.value === "ascending" ? "asc" : "desc",
+    }),
+    filterKey,
+  );
+  const loading = !response && !loadError;
+  const pageAssignments: AssignmentRow[] = response?.data ?? [];
+  const total = response?.total ?? 0;
+  const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const currentPage = page;
+  const firstIndex = (currentPage - 1) * PAGE_SIZE;
   const selectedAssignment = pageAssignments.find((item) => item.id === selectedAssignmentId) || pageAssignments[0] || null;
   const displayDate = (value?: string | null) => {
     const date = value ? parseServerDateTime(value) : null;
@@ -66,12 +59,8 @@ export function AssignmentsListPage() {
       ? date.toLocaleDateString(locale, { timeZone: "Asia/Ho_Chi_Minh", day: "2-digit", month: "2-digit", year: "numeric" }) : "—";
   };
   useEffect(() => {
-    setPage(1);
-    setSelectedAssignmentId("");
-  }, [search, classFilter, statusFilter]);
-  useEffect(() => {
     tableScrollRef.current?.scrollTo({ top: 0 });
-  }, [currentPage, search, classFilter, statusFilter]);
+  }, [currentPage, filterKey]);
 
   const chooseAssignment=(item:AssignmentRow)=>{if(selectedAssignment?.id===item.id)navigate(`/teacher/assignments/${item.id}/edit`);else setSelectedAssignmentId(item.id);};
   async function removeAssignment() {
@@ -80,7 +69,7 @@ export function AssignmentsListPage() {
     setDeleteBusy(true);
     try {
       await teacherService.deleteAssignment(assignment.id);
-      setAssignments((current) => current.filter((item) => item.id !== assignment.id));
+      reload();
       if (selectedAssignmentId === assignment.id) setSelectedAssignmentId("");
       notify.success(tr(`${assignment.title} was deleted.`));
       setConfirmAssignment(null);
@@ -94,10 +83,10 @@ export function AssignmentsListPage() {
   return (
     <section className="teacher-page teacher-list-page teacher-assignment-page compact-teacher-assignments">
       <h1 className="sr-only"><TranslatedText>{tr("Assignments")}</TranslatedText></h1>
-      {loading ? <TeacherListLoading label={tr("Loading assignments…")} createLabel={tr("New assignment")} createTo="/teacher/assignments/new" /> : loadError ? <div className="empty-state" role="alert"><TranslatedText>{tr(loadError)}</TranslatedText></div> : assignments.length === 0 ? <TeacherEmptyState title={tr("No assignments yet")} description={tr("Group problems from your library into an assignment, choose the classes, and set a due date.")} primaryLabel={tr("New assignment")} primaryTo="/teacher/assignments/new" secondaryLabel={tr("Open problem library")} secondaryTo="/teacher/problems" /> : <>
+      {loading ? <TeacherListLoading label={tr("Loading assignments…")} createLabel={tr("New assignment")} createTo="/teacher/assignments/new" /> : loadError ? <div className="empty-state" role="alert"><TranslatedText>{tr(loadError)}</TranslatedText></div> : response?.scopeTotal === 0 ? <TeacherEmptyState title={tr("No assignments yet")} description={tr("Group problems from your library into an assignment, choose the classes, and set a due date.")} primaryLabel={tr("New assignment")} primaryTo="/teacher/assignments/new" secondaryLabel={tr("Open problem library")} secondaryTo="/teacher/problems" /> : <>
         <div className="teacher-list-detail-layout teacher-assignment-layout">
           <div className="teacher-list-detail-main">
-            <AssignmentFilters order={order} dates={dates} assignments={assignments} search={search} onSearchChange={setSearch}
+            <AssignmentFilters order={order} dates={dates} assignments={pageAssignments} classNames={response?.classOptions ?? []} search={search} onSearchChange={setSearch}
               classFilter={classFilter} onClassChange={setClassFilter} statusFilter={statusFilter} onStatusChange={setStatusFilter}
               onCreate={() => navigate("/teacher/assignments/new")} actionsTarget={filterActionsTarget} />
             <div ref={tableScrollRef} className="teacher-table-scroll teacher-list-table-scroll sticky-list-table-wrap">
@@ -113,11 +102,11 @@ export function AssignmentsListPage() {
                   <td data-label={tr("ASSIGNMENT")}><button className="teacher-selectable-row-title teacher-list-row-title" type="button" aria-label={tr("Show details for {value0}", { value0: item.title })} onClick={(event) => { event.stopPropagation(); chooseAssignment(item); }}>{item.title}</button></td><td data-label={tr("CLASSES")}>{item.classes}</td><td data-label={tr("Created date")}>{displayDate(item.createdAt)}</td><td data-label={tr("DUE")}>{displayDate(item.closes)}</td>
                   <td data-label={tr("STATUS")} className={item.status === "Open" ? "teacher-state-success" : item.status === "Scheduled" ? "teacher-state-warning" : ""}><TranslatedText>{tr(item.status)}</TranslatedText></td>
                 </TableRow>)}
-                {!filtered.length && <tr><td className="teacher-empty-row" colSpan={6}><TranslatedText>{tr("No assignments match these filters.")}</TranslatedText></td></tr>}</tbody>
+                {!pageAssignments.length && <tr><td className="teacher-empty-row" colSpan={6}><TranslatedText>{tr("No assignments match these filters.")}</TranslatedText></td></tr>}</tbody>
               </Table>
             </div>
             <TeacherListPagination
-              summary={<><TranslatedText>{tr("Showing")}</TranslatedText> {filtered.length ? firstIndex + 1 : 0}–{firstIndex + pageAssignments.length} <TranslatedText>{tr("of")}</TranslatedText> {filtered.length} <TranslatedText>{tr("assignments")}</TranslatedText></>}
+              summary={<><TranslatedText>{tr("Showing")}</TranslatedText> {total ? firstIndex + 1 : 0}–{firstIndex + pageAssignments.length} <TranslatedText>{tr("of")}</TranslatedText> {total} <TranslatedText>{tr("assignments")}</TranslatedText></>}
               paginationLabel={tr("Assignments pagination")}
               pageIndicator={<><TranslatedText>{tr("Page")}</TranslatedText> {currentPage} <TranslatedText>{tr("of")}</TranslatedText> {pageCount}</>}
               previousLabel={<TranslatedText>{tr("← Previous")}</TranslatedText>}

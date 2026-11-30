@@ -96,7 +96,7 @@ class AssignmentCrudTest extends TestCase
         $response = $this->getJson('/api/assignments');
         $response->assertStatus(200);
 
-        $data = $response->json();
+        $data = $response->json('data');
         $this->assertNotEmpty($data);
         $item = collect($data)->firstWhere('id', $assignment->id);
         $this->assertNotNull($item);

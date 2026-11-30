@@ -17,9 +17,39 @@ class AssignmentController extends Controller
 
     public function index(Request $request): JsonResponse
     {
-        $scope = $request->query('scope');
-        $assignments = $this->assignmentService->getAllAssignments($request->user(), $scope);
-        return response()->json($assignments);
+        $input = $request->validate([
+            'scope'          => ['nullable', 'string'],
+            'kind'           => ['nullable', 'in:assignments,exams'],
+            'examination_id' => ['nullable', 'string'],
+            'class_id'       => ['nullable', 'string'],
+            'class_name'     => ['nullable', 'string'],
+            'status'         => ['nullable', 'in:Draft,Scheduled,Open,Closed'],
+            'review'         => ['nullable', 'in:awaiting,reviewed'],
+            'search'         => ['nullable', 'string', 'max:255'],
+            'date_from'      => ['nullable', 'date_format:Y-m-d'],
+            'date_to'        => ['nullable', 'date_format:Y-m-d'],
+            'sort'           => ['nullable', 'in:created,opens'],
+            'order'          => ['nullable', 'in:asc,desc'],
+            'page'           => ['nullable', 'integer', 'min:1'],
+            'per_page'       => ['nullable', 'integer', 'min:1'],
+        ]);
+
+        return response()->json($this->assignmentService->paginateAssignments($request->user(), [
+            'scope'         => $input['scope'] ?? null,
+            'kind'          => $input['kind'] ?? null,
+            'examinationId' => $input['examination_id'] ?? null,
+            'classId'       => $input['class_id'] ?? null,
+            'className'     => $input['class_name'] ?? null,
+            'status'        => $input['status'] ?? null,
+            'review'        => $input['review'] ?? null,
+            'search'        => $input['search'] ?? null,
+            'dateFrom'      => $input['date_from'] ?? null,
+            'dateTo'        => $input['date_to'] ?? null,
+            'sort'          => $input['sort'] ?? null,
+            'order'         => $input['order'] ?? null,
+            'page'          => $input['page'] ?? null,
+            'perPage'       => $input['per_page'] ?? null,
+        ]));
     }
 
     public function show(Request $request, string $id): JsonResponse
@@ -138,7 +168,22 @@ class AssignmentController extends Controller
 
     public function submissions(Request $request, string $id): JsonResponse
     {
-        $submissions = $this->assignmentService->getAssignmentSubmissions($id, $request->user());
-        return response()->json($submissions);
+        $input = $request->validate([
+            'page'     => ['nullable', 'integer', 'min:1'],
+            'per_page' => ['nullable', 'integer', 'min:1'],
+            'search'   => ['nullable', 'string', 'max:255'],
+            'class'    => ['nullable', 'string'],
+            'variant'  => ['nullable', 'string'],
+            'status'   => ['nullable', 'string'],
+        ]);
+
+        return response()->json($this->assignmentService->paginateAssignmentSubmissions($id, $request->user(), [
+            'page'      => $input['page'] ?? null,
+            'perPage'   => $input['per_page'] ?? null,
+            'search'    => $input['search'] ?? null,
+            'className' => $input['class'] ?? null,
+            'variant'   => $input['variant'] ?? null,
+            'status'    => $input['status'] ?? null,
+        ]));
     }
 }

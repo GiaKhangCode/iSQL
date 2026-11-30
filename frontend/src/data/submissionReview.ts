@@ -53,6 +53,17 @@ export type SubmissionGradeEntry = {
   score: number | null; feedback: string | null;
   questionScores: Record<string, number>; questionFeedback?: Record<string, string>; gradedAt: string | null;
 };
+/** GET /api/assignments/{id}/submissions: one page of the results table plus figures over the whole table. */
+export type ActivityResultsData = {
+  data: TeacherSubmissionSummary[];
+  total: number;
+  page: number;
+  perPage: number;
+  classes: string[];
+  variants: string[];
+  multipleProblems: boolean;
+  stats: { rows: number; submitted: number; unsubmitted: number; average: number };
+};
 export type TeacherSubmissionSummary = {
   id: string | null;
   studentId?: string;

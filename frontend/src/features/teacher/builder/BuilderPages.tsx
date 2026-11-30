@@ -88,7 +88,7 @@ function BuilderPage({ examSession, examination=false }: { examSession: boolean;
   useEffect(()=>{
     if(!parentExaminationId){setClassAllocations({});setSiblingSessions([]);return;}
     let active=true;
-    teacherService.getAssignments().then(rows=>{
+    teacherService.getAssignments({examinationId:parentExaminationId,perPage:100}).then(({data:rows})=>{
       if(!active)return;
       setSiblingSessions(rows.filter(row=>row.examinationId===parentExaminationId).sort((a,b)=>a.sessionIndex-b.sessionIndex).map(row=>({id:row.id,title:row.title || tr("Session {value0}",{value0:sessionNumber(row.sessionIndex)})})));
       const allocations:Record<string,{sourceId:string;label:string}>={};

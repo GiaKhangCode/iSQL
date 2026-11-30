@@ -2,14 +2,13 @@ import {ListModeSwitch} from "@/features/teacher/components/ListModeSwitch";
 import {apiFetch} from "@/shared/api/apiClient";
 import { useListOrder } from "@/shared/components/ListSortSelect";
 import { useListDateFilters } from "@/shared/components/ListDateFilters";
-import { matchesListSearch } from "@/shared/lib/listSearch";
-import { assignmentClassNames } from "./filters/AssignmentFilters";
 import { Table, TableRow } from "@/shared/ui/Table";
 import { TranslatedText } from "@/shared/ui/TranslatedText";
 import { useLanguage } from "@/shared/context/LanguageContext";
-import { useMemo, useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef } from "react";
+import { useDebounced } from "@/shared/hooks/useDebounced";
+import { useServerPage } from "@/shared/hooks/useServerPage";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import { useLoad } from "@/shared/hooks/useLoad";
 import { ErrorState, Status } from "@/shared/ui/ui";
 import { teacherService } from "@/shared/api/teacherService";
 import { ListFilter } from "lucide-react";
@@ -26,6 +25,9 @@ type ExamSession = {
   shortDescription: string; eligibleStudents: number;
 };
 const examSessionStatus = (status: string) => status === "Scheduled" ? "Upcoming" : status === "Open" ? "Live" : status;
+/** Inverse of examSessionStatus, for the status filter sent to the server. */
+const storedStatus = (label: string) => (label === "Upcoming" ? "Scheduled" : label === "Live" ? "Open" : label) as "Draft" | "Scheduled" | "Open" | "Closed";
+const PAGE_SIZE = 15;
 const dateParts = (value?: string, locale = "en-US") => {
   if (!value) return "—";
   const parsed = parseServerDateTime(value);
@@ -57,31 +59,33 @@ export function ExamSessionsListPage({onBackToExaminations}:{onBackToExamination
   const requestedSearch=params.get("search") || "";
   const root=useLocation().pathname.startsWith("/admin/")?"/admin":useLocation().pathname.startsWith("/office/")?"/office":"/teacher";
   const { t: tr, locale: uiLocale } = useLanguage("teacher");
-  const { data, loading, error } = useLoad(teacherService.getAssignments);
   const [search, setSearch] = useState(requestedSearch);
   useEffect(()=>{setSearch(requestedSearch);setStatus("All statuses");setClassFilter("");},[requestedSearch,examinationId]);
   const [classFilter, setClassFilter] = useState("");
   const [status, setStatus] = useState("All statuses");
   const [selectedId, setSelectedId] = useState("");
   const [actionsTarget, setActionsTarget] = useState<HTMLDivElement | null>(null);
-  const [page, setPage] = useState(1);
-  useEffect(()=>setPage(1),[dates.key,order.value]);
   const tableScrollRef = useRef<HTMLDivElement>(null);
-  const examSessionList = useMemo(() => ((data || []) as (ExamSession & {examinationId?:string})[]).filter(item => item.isExamSession && (examinationId ? item.examinationId===examinationId : Boolean(item.examinationId))), [data,examinationId]);
-  const filteredRows = examSessionList.filter(item => dates.matches(item) && matchesListSearch(search,item.id,item.title,item.classes,item.shortDescription) && (!classFilter || assignmentClassNames(item.classes).includes(classFilter)) && (status === "All statuses" || examSessionStatus(item.status) === status));
-  const filtered=order.apply(filteredRows,item=>item.opens||item.id);
-  const pageCount = Math.max(1, Math.ceil(filtered.length / 15));
-  const currentPage = Math.min(page, pageCount);
-  const firstIndex = (currentPage - 1) * 15;
-  const pageExamSessions = filtered.slice(firstIndex, firstIndex + 15);
+  const query = useDebounced(search.trim());
+  const filterKey = JSON.stringify([query, status, classFilter, examinationId, dates.key, order.value]);
+  const { response, error, page: currentPage, setPage, reload } = useServerPage(
+    requested => teacherService.getAssignments({
+      kind: "exams", examinationId, page: requested, perPage: PAGE_SIZE, search: query, className: classFilter,
+      status: status === "All statuses" ? "" : storedStatus(status),
+      dateFrom: dates.created.from, dateTo: dates.created.to,
+      sort: "opens", order: order.value === "ascending" ? "asc" : "desc",
+    }),
+    filterKey,
+  );
+  const loading = !response && !error;
+  const pageExamSessions: ExamSession[] = response?.data ?? [];
+  const total = response?.total ?? 0;
+  const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const firstIndex = (currentPage - 1) * PAGE_SIZE;
   const selected = pageExamSessions.find(item => item.id === selectedId) || pageExamSessions[0];
   useEffect(() => {
-    setPage(1);
-    setSelectedId("");
-  }, [search, status, classFilter]);
-  useEffect(() => {
     tableScrollRef.current?.scrollTo({ top: 0 });
-  }, [currentPage, search, status, classFilter]);
+  }, [currentPage, filterKey]);
   const [plan,setPlan]=useState<SessionPlan|null>(null);
   const [confirmBusy,setConfirmBusy]=useState(false);const [planError,setPlanError]=useState("");
   useEffect(()=>{let active=true;setPlan(null);setPlanError("");if(selected?.id)examSessions.plan(selected.id).then(value=>{if(active)setPlan(value);}).catch(error=>{if(active)setPlanError(error.message);});return()=>{active=false;};},[selected?.id]);
@@ -91,14 +95,14 @@ export function ExamSessionsListPage({onBackToExaminations}:{onBackToExamination
   const chooseExamSession=(item:ExamSession)=>{if(selected?.id===item.id)navigate(editPath(item));else setSelectedId(item.id);};
   return <section className="teacher-page teacher-list-page teacher-exam-session-page compact-teacher-exam-sessions">
     <h1 className="sr-only"><TranslatedText>{tr("Exam sessions")}</TranslatedText></h1>
-    {loading ? <TeacherListLoading label={tr("Loading…")} /> : error ? <ErrorState title={tr("Could not load exam sessions")} message={tr(error)} onRetry={() => window.location.reload()} /> : <div className="teacher-list-detail-layout teacher-filter-layout">
+    {loading ? <TeacherListLoading label={tr("Loading…")} /> : error ? <ErrorState title={tr("Could not load exam sessions")} message={tr(error)} onRetry={reload} /> : <div className="teacher-list-detail-layout teacher-filter-layout">
         <div className="teacher-list-detail-main">
-          <TeacherListFilters key={examinationId} defaultOpen={false} order={order} suggestions={filtered.map(item=>({id:item.id,title:item.title,description:`${item.classes} · ${tr(examSessionStatus(item.status))}`}))} dates={dates} search={search} onSearchChange={setSearch} searchLabel={tr("Search exam sessions…")}
+          <TeacherListFilters key={examinationId} defaultOpen={false} order={order} suggestions={pageExamSessions.map(item=>({id:item.id,title:item.title,description:`${item.classes} · ${tr(examSessionStatus(item.status))}`}))} dates={dates} search={search} onSearchChange={setSearch} searchLabel={tr("Search exam sessions…")}
             onReset={()=>setParams(previous=>{const next=new URLSearchParams(previous);next.delete("examinationId");next.delete("search");return next;},{replace:true})}
             actionsTarget={actionsTarget}
             primaryAction={onBackToExaminations?<ListModeSwitch rooms collapseSecondary labels={["Examinations","Exam sessions"]} onChange={next=>{if(!next)onBackToExaminations();}}/>:undefined}
             filters={[{ key: "status", label: tr("STATUS"), value: status, defaultValue: "All statuses", onChange: setStatus,
-              icon: <ListFilter size={17} aria-hidden="true" />, options: ["All statuses", "Live", "Upcoming", "Closed", "Draft"].map(value => ({ value, label: tr(value) })) },{key:"class",label:tr("CLASS"),value:classFilter,defaultValue:"",onChange:setClassFilter,icon:<ListFilter size={17}/>,options:[{value:"",label:tr("All classes")},...Array.from(new Set(examSessionList.flatMap(item=>assignmentClassNames(item.classes)))).sort().map(value=>({value,label:value}))]}]} />
+              icon: <ListFilter size={17} aria-hidden="true" />, options: ["All statuses", "Live", "Upcoming", "Closed", "Draft"].map(value => ({ value, label: tr(value) })) },{key:"class",label:tr("CLASS"),value:classFilter,defaultValue:"",onChange:setClassFilter,icon:<ListFilter size={17}/>,options:[{value:"",label:tr("All classes")},...(response?.classOptions ?? []).map(value=>({value,label:value}))]}]} />
           <div ref={tableScrollRef} className="teacher-table-scroll teacher-list-table-scroll sticky-list-table-wrap"><Table className="teacher-table teacher-exam-session-list-table sticky-list-table"><thead><tr><th><TranslatedText>{tr("ID")}</TranslatedText></th><th><TranslatedText>{tr("EXAM SESSION")}</TranslatedText></th><th><TranslatedText>{tr("AUDIENCE")}</TranslatedText></th><th><TranslatedText>{tr("STARTS")}</TranslatedText></th><th><TranslatedText>{tr("ENDS")}</TranslatedText></th><th><TranslatedText>{tr("STATUS")}</TranslatedText></th></tr></thead><tbody>
           {pageExamSessions.map((item,index) => <TableRow selected={selected?.id === item.id} key={item.id} className={selected?.id === item.id ? "is-selected" : ""} onClick={() => chooseExamSession(item)} onDoubleClick={() => navigate(editPath(item))}>
             <td data-label={tr("ID")}>{firstIndex + index + 1}</td>
@@ -108,10 +112,10 @@ export function ExamSessionsListPage({onBackToExaminations}:{onBackToExamination
             <td data-label={tr("ENDS")}>{tableDateTime(item.closes, uiLocale)}</td>
             <td data-label={tr("STATUS")}><Status value={examSessionStatus(item.status)} /></td>
           </TableRow>)}
-          {!filtered.length && <tr><td className="teacher-empty-row" colSpan={6}><TranslatedText>{tr(examSessionList.length ? "No exam sessions match these filters." : "No exam sessions yet")}</TranslatedText></td></tr>}
+          {!pageExamSessions.length && <tr><td className="teacher-empty-row" colSpan={6}><TranslatedText>{tr(response?.scopeTotal ? "No exam sessions match these filters." : "No exam sessions yet")}</TranslatedText></td></tr>}
         </tbody></Table></div>
           <TeacherListPagination
-            summary={<><TranslatedText>{tr("Showing")}</TranslatedText> {filtered.length ? firstIndex + 1 : 0}–{firstIndex + pageExamSessions.length} <TranslatedText>{tr("of")}</TranslatedText> {filtered.length} <TranslatedText>{tr("exam-sessions")}</TranslatedText></>}
+            summary={<><TranslatedText>{tr("Showing")}</TranslatedText> {total ? firstIndex + 1 : 0}–{firstIndex + pageExamSessions.length} <TranslatedText>{tr("of")}</TranslatedText> {total} <TranslatedText>{tr("exam-sessions")}</TranslatedText></>}
             paginationLabel={tr("Exam sessions pagination")}
             pageIndicator={<><TranslatedText>{tr("Page")}</TranslatedText> {currentPage} <TranslatedText>{tr("of")}</TranslatedText> {pageCount}</>}
             previousLabel={<TranslatedText>{tr("← Previous")}</TranslatedText>}
