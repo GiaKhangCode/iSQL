@@ -33,3 +33,8 @@ Artisan::command('mail:test {email : Địa chỉ email người nhận để ki
         $this->line("3. Điền mật khẩu ứng dụng đó vào MAIL_PASSWORD trong file .env (không dùng mật khẩu đăng nhập thông thường).");
     }
 })->purpose('Kiểm tra cấu hình SMTP Google Mail và gửi thử email OTP');
+
+Artisan::command('grading:retry {--older-than=15 : Số phút chờ trước khi coi một lượt đang chờ chấm là bị mất}', function (\App\Services\ActivityAttemptService $attempts) {
+    $count = $attempts->redispatchUngraded((int) $this->option('older-than'));
+    $this->info("Đã đưa lại {$count} lượt vào hàng đợi chấm.");
+})->purpose('Chấm lại các lượt chấm lỗi hoặc bị kẹt');

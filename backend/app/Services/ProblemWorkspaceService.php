@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Exceptions\ReferenceSolutionException;
 use App\Models\Assignment;
 use App\Models\AssignmentProblem;
 use App\Models\Problem;
@@ -14,6 +15,8 @@ use App\Models\User;
 use App\Services\Access\StaffAccess;
 use App\Models\WorkspaceSubmissionResult;
 use App\Services\Grading\QuestionScoring;
+use App\Services\SqlServer\SandboxLock;
+use App\Services\SqlServer\SandboxFailure;
 use App\Services\SqlServer\QueryRewriter;
 use App\Services\SqlServer\SandboxExecutor;
 use App\Services\SqlServer\SandboxService;
@@ -453,11 +456,67 @@ class ProblemWorkspaceService
                 }
             });
         } catch (\Throwable $e) {
+            SandboxFailure::rethrow($e);
             return [
                 'status'  => 'Error',
                 'message' => $e->getMessage(),
             ];
         }
+    }
+
+    /** Tăng khi đổi cách chạy, đọc kết quả hoặc so sánh, để bản lưu cũ không còn được dùng. */
+    private const REFERENCE_CACHE_VERSION = 1;
+    /** Hàm cho kết quả đổi theo thời điểm chạy: script có chúng thì không lưu kết quả đáp án. */
+    private const VOLATILE_SQL = '/\b(GETDATE|GETUTCDATE|SYSDATETIME|SYSUTCDATETIME|SYSDATETIMEOFFSET|CURRENT_TIMESTAMP|CURRENT_DATE|NEWID|NEWSEQUENTIALID|RAND|CRYPT_GEN_RANDOM)\b/i';
+
+    /**
+     * Kết quả đáp án của một câu DDL/DML/TRIGGER để so với bài làm; mọi đường chấm đều đi qua đây. Đáp án cho cùng một
+     * kết quả với mọi sinh viên nên được tính một lần rồi lưu, khóa là toàn bộ đầu vào của lượt chạy (sửa câu hỏi thì
+     * khóa đổi theo). Chỉ lưu lượt chạy thành công.
+     *
+     * @param  array<string, mixed>  $data  tham số của {@see validateStage()}, `question.answer` là đáp án
+     *
+     * @throws ReferenceSolutionException đáp án hoặc dữ liệu dựng câu hỏi không chạy được
+     */
+    public function referenceStageRun(array $data): array
+    {
+        $question = is_array($data['question'] ?? null) ? $data['question'] : [];
+        $inputs = [
+            strtoupper((string) ($data['part'] ?? '')),
+            (string) ($data['schema'] ?? ''),
+            (string) ($data['seedData'] ?? ''),
+            (string) ($question['startFrom'] ?? ''),
+            (string) ($question['setupDdl'] ?? ''),
+            (string) ($question['setupDml'] ?? ''),
+            (string) ($question['answer'] ?? ''),
+            array_values((array) ($question['probes'] ?? [])),
+        ];
+        $encoded = json_encode($inputs, JSON_INVALID_UTF8_SUBSTITUTE);
+        $key = preg_match(self::VOLATILE_SQL, $encoded)
+            ? null
+            : 'stage-expected:' . self::REFERENCE_CACHE_VERSION . ':' . hash('sha256', $encoded);
+
+        if ($key !== null && is_array($cached = Cache::get($key))) {
+            return $cached;
+        }
+
+        $run = $this->validateStage($data);
+
+        $failure = ($run['status'] ?? '') === 'Error' ? (string) ($run['message'] ?? 'Error') : null;
+        foreach ($run['scenarios'] ?? [] as $scenario) {
+            if ($failure === null && empty($scenario['ok'])) {
+                $failure = (string) ($scenario['message'] ?? 'Scenario failed.');
+            }
+        }
+        if ($failure !== null) {
+            throw new ReferenceSolutionException($inputs[0] . ' ' . ($question['id'] ?? '') . ': ' . $failure);
+        }
+
+        if ($key !== null) {
+            Cache::put($key, $run, now()->addDay());
+        }
+
+        return $run;
     }
 
     /**
@@ -500,6 +559,7 @@ class ProblemWorkspaceService
                 $result = $onSandbox(fn (\PDO $pdo, string $schema) => $this->runTriggerOn($pdo, $schema, !$useTransaction,
                     $schemaSql, $seedData, $startFrom, $setupDdl, $setupDml, $prepareOnly ? '' : $answer, '', false, false));
             } catch (\Throwable $e) {
+                SandboxFailure::rethrow($e);
                 return ['status' => 'Error', 'part' => 'TRIGGER', 'message' => $e->getMessage(), 'executionTimeMs' => 0.0];
             }
             if (($result['status'] ?? '') === 'Error') {
@@ -514,6 +574,7 @@ class ProblemWorkspaceService
         $rowCounts = [];
         try {
             return $onSandbox(function (\PDO $pdo, string $schema) use ($part, $schemaSql, $seedData, $startFrom, $setupDdl, $setupDml, $answer, $prepareOnly, $cumulative, $useTransaction, &$rowCounts) {
+            $rowCounts = [];
             if ($useTransaction) {
                 $pdo->beginTransaction();
             }
@@ -581,6 +642,7 @@ class ProblemWorkspaceService
 
                 return $result;
             } catch (\Throwable $e) {
+                SandboxFailure::rethrow($e);
                 // Trên schema của sinh viên: trả kèm những gì đang có sau lỗi.
                 if (!$cumulative) {
                     throw $e;
@@ -607,6 +669,7 @@ class ProblemWorkspaceService
             }
             });
         } catch (\Throwable $e) {
+            SandboxFailure::rethrow($e);
             $errResult = [
                 'status'          => 'Error',
                 'message'         => $e->getMessage(),
@@ -686,6 +749,7 @@ class ProblemWorkspaceService
                         try {
                             $this->executor()->executeSqlBatches($pdo, $rewrite($probeSql));
                         } catch (\Throwable $e) {
+                            SandboxFailure::rethrow($e);
                             // Trigger chặn thao tác (RAISERROR/THROW/ROLLBACK): đây là một kết quả hợp lệ của kịch bản,
                             // không phải lỗi chạy. Giao dịch ngoài có thể đã bị trigger hủy nên không đọc lại dữ liệu.
                             return [
@@ -772,6 +836,7 @@ class ProblemWorkspaceService
                 }
             }
         } catch (\Throwable $e) {
+            SandboxFailure::rethrow($e);
             return [
                 'status'          => 'Error',
                 'part'            => 'TRIGGER',
@@ -799,6 +864,7 @@ class ProblemWorkspaceService
                 return $this->executor()->withScratch(fn (\PDO $pdo, string $schema) => $this->runTriggerOn($pdo, $schema, false,
                     $schemaSql, $seedData, $startFrom, $setupDdl, $setupDml, $triggerSql, $probe, true, false));
             } catch (\Throwable $e) {
+                SandboxFailure::rethrow($e);
                 return ['status' => 'Error', 'message' => $e->getMessage()];
             }
         };
@@ -1048,12 +1114,20 @@ class ProblemWorkspaceService
                 $seedSql = $script?->insert_script ?? '';
                 $refQuery = $targetSolution ? $targetSolution->query : ($tc->expected_query ?? '');
 
-                [$expected, $actual] = $this->executor()->withScratch(function (\PDO $pdo, string $workSchema) use ($schemaSql, $seedSql, $setupSql, $refQuery, $query, $expectedOutputs, $datasetIndex) {
+                [$expected, $actual] = $this->executor()->withScratch(function (\PDO $pdo, string $workSchema) use ($schemaSql, $seedSql, $setupSql, $refQuery, $query, $expectedOutputs, $datasetIndex, $isSubmit) {
+                    $asReference = function (\Closure $step) use ($isSubmit) {
+                        try {
+                            return $step();
+                        } catch (\Throwable $e) {
+                            SandboxFailure::rethrow($e);
+                            throw $isSubmit ? new ReferenceSolutionException($e->getMessage(), $e) : $e;
+                        }
+                    };
                     $knownTables = $this->rewriter()->extractTableNames("{$schemaSql}\n{$setupSql}");
                     if (trim($schemaSql) !== '') {
                         foreach ([$schemaSql, $seedSql, $setupSql] as $setup) {
                             if (trim($setup) !== '') {
-                                $this->executor()->executeSqlBatches($pdo, $this->rewriter()->rewrite($setup, $workSchema, $knownTables));
+                                $asReference(fn () => $this->executor()->executeSqlBatches($pdo, $this->rewriter()->rewrite($setup, $workSchema, $knownTables)));
                             }
                         }
                         $knownTables = array_values(array_unique(array_merge(
@@ -1069,7 +1143,7 @@ class ProblemWorkspaceService
                     try {
                         $expected = $expectedOutputs[$datasetIndex] ?? null;
                         if (!$expected && $rewrittenRef !== '') {
-                            $expected = $this->executor()->executeSelectQuery($pdo, $rewrittenRef, 10000);
+                            $expected = $asReference(fn () => $this->executor()->executeSelectQuery($pdo, $rewrittenRef, 10000));
                         }
 
                         return [$expected, $this->executor()->executeSelectQuery($pdo, $rewrittenStudent, 10000)];
@@ -1219,6 +1293,7 @@ class ProblemWorkspaceService
                 'sections'        => $resultVisible ? [$this->publicQuestionSection($section, $scoreVisible)] : [],
             ];
         } catch (\Throwable $e) {
+            SandboxFailure::rethrow($e);
             return [
                 'status'  => 'Runtime Error',
                 'message' => $e->getMessage(),
@@ -1322,14 +1397,17 @@ class ProblemWorkspaceService
         $empty = ['schemaName' => $schema, 'schemaTables' => [], 'tables' => []];
 
         try {
-            /** @var \PDO $pdo */
-            $pdo = DB::connection('sqlsrv')->getPdo();
-            if ($this->sandbox()->schemaExists($pdo, $schema)) {
-                $this->sandbox()->cleanSchema($pdo, $schema);
-            }
+            SandboxLock::run(function () use ($schema) {
+                /** @var \PDO $pdo */
+                $pdo = DB::connection('sqlsrv')->getPdo();
+                if ($this->sandbox()->schemaExists($pdo, $schema)) {
+                    $this->sandbox()->cleanSchema($pdo, $schema);
+                }
+            });
 
             return ['status' => 'Success'] + $empty;
         } catch (\Throwable $e) {
+            SandboxFailure::rethrow($e);
             return ['status' => 'Error', 'message' => $e->getMessage()] + $empty;
         }
     }
@@ -1347,7 +1425,7 @@ class ProblemWorkspaceService
         $empty = ['status' => 'Success', 'schemaName' => $schema, 'schemaTables' => [], 'tables' => []];
 
         try {
-            if (!$this->sandbox()->schemaExists(DB::connection('sqlsrv')->getPdo(), $schema)) {
+            if (!SandboxLock::run(fn () => $this->sandbox()->schemaExists(DB::connection('sqlsrv')->getPdo(), $schema))) {
                 return $empty;
             }
 
@@ -1363,6 +1441,7 @@ class ProblemWorkspaceService
                 ];
             });
         } catch (\Throwable $e) {
+            SandboxFailure::rethrow($e);
             return ['status' => 'Error', 'message' => $e->getMessage()] + $empty;
         }
     }
@@ -1692,7 +1771,7 @@ class ProblemWorkspaceService
             $total = 1;
             $msg = $actualRun['message'] ?? 'Runtime Error';
         } else {
-            $expectedRun = $this->validateStage([
+            $expectedRun = $this->referenceStageRun([
                 'part'        => $part,
                 'schema'      => $schemaSql,
                 'seedData'    => $seedSql,
@@ -1960,7 +2039,7 @@ class ProblemWorkspaceService
                     $matched = false;
                     $msg = $actualRun['message'] ?? '';
                     if (($actualRun['status'] ?? '') !== 'Error') {
-                        $expectedRun = $this->validateStage([
+                        $expectedRun = $this->referenceStageRun([
                             'part'        => $part,
                             'schema'      => $schemaSql,
                             'seedData'    => $seedSql,

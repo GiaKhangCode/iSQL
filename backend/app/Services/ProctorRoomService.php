@@ -192,6 +192,8 @@ class ProctorRoomService
                     $attempt->status = 'in_progress';
                     $attempt->submitted_at = null;
                     $attempt->finish_reason = null;
+                    $attempt->grading_status = null;
+                    $attempt->grading_error = null;
                 }
 
                 $attempt->save();

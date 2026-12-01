@@ -2,6 +2,7 @@
 
 namespace App\Services\SqlServer;
 
+use App\Exceptions\SandboxUnavailableException;
 use Closure;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -27,6 +28,8 @@ class SandboxExecutor
     private const SCRATCH_LOCK_SECONDS = 600;
     /** Giây chờ khi mọi schema tạm đang bận. */
     private const SCRATCH_WAIT_SECONDS = 20;
+    /** Số lần chạy lại một lượt trên schema tạm khi gặp lỗi hạ tầng. */
+    private const SCRATCH_ATTEMPTS = 3;
     /** Ký tự tối đa của một script. */
     private const MAX_SCRIPT_LENGTH = 2_000_000;
     /** Byte dữ liệu tối đa đọc về từ một bảng hoặc một kết quả truy vấn. */
@@ -50,15 +53,30 @@ class SandboxExecutor
      */
     public function withSchema(string $schemaName, Closure $work): mixed
     {
+        // Không chạy lại ở đây: lượt trên schema của sinh viên cộng dồn, chạy hai lần sẽ cho kết quả khác.
+        return SandboxLock::run(function () use ($schemaName, $work) {
+            try {
+                return $this->runInSchema($schemaName, $work);
+            } catch (\Throwable $e) {
+                throw $this->unavailableIfInfrastructure($e);
+            }
+        });
+    }
+
+    private function runInSchema(string $schemaName, Closure $work): mixed
+    {
         $schema = $this->sandbox->sanitizeSchemaName($schemaName);
         $this->provision($schema);
         $pdo = $this->openAs("{$schema}_r");
+        $startedAt = microtime(true);
 
         try {
             return $work($pdo);
         } catch (\PDOException $e) {
             // Phiên bị tiến trình canh hủy thì driver chỉ báo mất kết nối; đổi thành thông báo người dùng hiểu được.
-            if (preg_match('/08S0[12]|TCP Provider|Communication link failure|kill state|may have been terminated/i', $e->getMessage())) {
+            // Mất kết nối khi chưa hết hạn lượt chạy thì không phải do bài làm.
+            if (microtime(true) - $startedAt >= (int) config('database.connections.sqlsrv.run_timeout')
+                && preg_match('/08S0[12]|TCP Provider|Communication link failure|kill state|may have been terminated/i', $e->getMessage())) {
                 throw $this->runTimedOut($e);
             }
             throw $e;
@@ -70,13 +88,32 @@ class SandboxExecutor
 
     /**
      * Chạy `$work(PDO $pdo, string $schema)` trên một schema tạm trống, không ai khác dùng cùng lúc; dọn sạch trước
-     * và sau khi chạy.
+     * và sau khi chạy. Gặp lỗi hạ tầng thì chạy lại từ đầu trên schema đã dọn, nên `$work` phải chạy lại được.
      *
      * @template T
      * @param  Closure(PDO, string): T  $work
      * @return T
      */
     public function withScratch(Closure $work): mixed
+    {
+        return SandboxLock::run(function () use ($work) {
+            for ($attempt = 1; ; $attempt++) {
+                try {
+                    return $this->runOnScratch($work);
+                } catch (\Throwable $e) {
+                    if (!SandboxFailure::isInfrastructure($e) || $attempt >= self::SCRATCH_ATTEMPTS) {
+                        throw $this->unavailableIfInfrastructure($e);
+                    }
+                    report($e);
+                    // Kết nối quản trị có thể đã hỏng; lần sau mở lại.
+                    DB::purge('sqlsrv');
+                    usleep(300_000 * $attempt);
+                }
+            }
+        });
+    }
+
+    private function runOnScratch(Closure $work): mixed
     {
         $deadline = microtime(true) + self::SCRATCH_WAIT_SECONDS;
         $lastError = null;
@@ -96,6 +133,9 @@ class SandboxExecutor
                     $this->sandbox->cleanSchema($this->adminPdo(), $schema);
                 } catch (\Throwable $e) {
                     $lock->release();
+                    if (SandboxFailure::isInfrastructure($e)) {
+                        throw $e;
+                    }
                     report($e);
                     $lastError = $e;
 
@@ -103,7 +143,7 @@ class SandboxExecutor
                 }
 
                 try {
-                    return $this->withSchema($schema, fn (PDO $pdo) => $work($pdo, $schema));
+                    return $this->runInSchema($schema, fn (PDO $pdo) => $work($pdo, $schema));
                 } finally {
                     try {
                         $this->sandbox->cleanSchema($this->adminPdo(), $schema);
@@ -116,11 +156,17 @@ class SandboxExecutor
             usleep(100_000);
         } while (microtime(true) < $deadline);
 
-        throw new RuntimeException(
-            'Hệ thống đang bận chạy SQL, vui lòng thử lại sau ít giây.',
-            0,
-            $lastError
-        );
+        throw new SandboxUnavailableException($lastError);
+    }
+
+    private function unavailableIfInfrastructure(\Throwable $e): \Throwable
+    {
+        if ($e instanceof SandboxUnavailableException || !SandboxFailure::isInfrastructure($e)) {
+            return $e;
+        }
+        report($e);
+
+        return new SandboxUnavailableException($e);
     }
 
     public function scratchSchemaName(int $slot): string

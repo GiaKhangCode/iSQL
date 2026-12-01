@@ -171,14 +171,16 @@ class SandboxService
     public function dropSchema(string $schemaName): bool
     {
         try {
-            /** @var \PDO $pdo */
-            $pdo = DB::connection($this->connection)->getPdo();
-            $safe = $this->sanitizeSchemaName($schemaName);
-            $this->cleanSchema($pdo, $safe);
-            $statement = $pdo->prepare('EXEC dbo.sandbox_drop ?');
-            $statement->execute([$safe]);
-            while ($statement->nextRowset()) {
-            }
+            SandboxLock::run(function () use ($schemaName) {
+                /** @var \PDO $pdo */
+                $pdo = DB::connection($this->connection)->getPdo();
+                $safe = $this->sanitizeSchemaName($schemaName);
+                $this->cleanSchema($pdo, $safe);
+                $statement = $pdo->prepare('EXEC dbo.sandbox_drop ?');
+                $statement->execute([$safe]);
+                while ($statement->nextRowset()) {
+                }
+            });
 
             return true;
         } catch (Exception $e) {

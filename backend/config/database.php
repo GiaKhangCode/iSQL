@@ -111,6 +111,9 @@ return [
             'lock_timeout_ms' => (int) env('SQLSRV_LOCK_TIMEOUT_MS', 5000),
             // Giây tối đa cho cả một lượt chạy SQL của người dùng (nhiều câu lệnh cộng lại).
             'run_timeout' => (int) env('SQLSRV_RUN_TIMEOUT', 30),
+            // Giây chờ khóa chung của sandbox (mỗi lúc một lượt chạy). Job chấm bài tự đặt dài hơn.
+            'lock_wait' => (int) env('SQLSRV_LOCK_WAIT', 20),
+            'lock_yield_ms' => 0,
             'charset' => env('DB_CHARSET', 'utf8'),
             'prefix' => '',
             'prefix_indexes' => true,

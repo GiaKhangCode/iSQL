@@ -372,6 +372,13 @@ class SubmissionViewService
         $parts = !empty($ap->workspace_parts) ? $ap->workspace_parts : ($problem->workspace_parts ?: ['SQL']);
         $studentQuery = !empty($draft) ? json_encode($draft, JSON_UNESCAPED_UNICODE) : '';
         $status = $attempt ? ($attempt->status === 'submitted' ? 'Submitted (empty)' : 'Draft saved') : 'Not submitted';
+        if ($attempt && $attempt->status === 'submitted') {
+            $status = match ($attempt->grading_status) {
+                ActivityAttempt::GRADING_PENDING => 'Grading',
+                ActivityAttempt::GRADING_FAILED  => 'Grading failed',
+                default                          => $status,
+            };
+        }
         $reviewSections = $this->reviewService->buildDraftReviewSections(
             is_array($draft) ? $draft : [],
             $problem,

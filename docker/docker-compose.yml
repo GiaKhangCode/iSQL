@@ -3,13 +3,20 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+    image: isql-php
     container_name: isql_php
     restart: unless-stopped
     volumes:
       - ../backend:/var/www/html
+      # vendor nằm trong volume: đọc hàng trăm file qua ổ gắn từ Windows làm mỗi request mất vài giây.
+      # Chạy composer trong container; thư mục backend/vendor trên máy không được container dùng.
+      - isql_vendor:/var/www/html/vendor
       # Tên zz- để nạp sau file pool mặc định của image.
       - ./php-fpm-pool.conf:/usr/local/etc/php-fpm.d/zz-isql.conf:ro
-    environment:
+    environment: &php_env
+      # Không đặt QUEUE_CONNECTION ở đây (lấy từ backend/.env): biến môi trường sẽ đè lên `sync` của phpunit.xml.
+      # Phải dài hơn --timeout của worker, nếu không job đang chấm bị giao lại.
+      - REDIS_QUEUE_RETRY_AFTER=900
       - DB_CONNECTION=mysql
       - DB_HOST=mysql
       - DB_PORT=3306
@@ -33,6 +40,29 @@ services:
         condition: service_completed_successfully
       mssql-watchdog:
         condition: service_started
+    networks:
+      - isql_network
+
+  # Chấm bài đã nộp (hàng đợi `grading`). Sửa code backend thì khởi động lại: docker restart isql_queue
+  queue:
+    # Cùng image với `php` (do service đó build).
+    image: isql-php
+    pull_policy: never
+    container_name: isql_queue
+    restart: unless-stopped
+    user: www-data
+    command: ["php", "artisan", "queue:work", "redis", "--queue=grading", "--timeout=600", "--sleep=1", "--max-time=3600"]
+    volumes:
+      - ../backend:/var/www/html
+      - isql_vendor:/var/www/html/vendor
+    environment: *php_env
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      mssql-init:
+        condition: service_completed_successfully
     networks:
       - isql_network
 
@@ -163,3 +193,4 @@ volumes:
   isql_mysql_data:
   isql_redis_data:
   isql_mssql_data:
+  isql_vendor:

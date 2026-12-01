@@ -105,7 +105,7 @@ cp backend/.env.example backend/.env
 docker compose -f docker/docker-compose.yml up -d --build
 ```
 
-Lệnh này sẽ khởi tạo 8 containers:
+Lệnh này sẽ khởi tạo 9 containers:
 1. `isql_php`: PHP 8.3-FPM tích hợp `pdo_mysql`, `pdo_sqlsrv`, `sqlsrv`, `redis`; tối đa 20 tiến trình (`docker/php-fpm-pool.conf`).
 2. `isql_nginx`: Web Server Nginx lắng nghe tại cổng `8000`.
 3. `isql_mysql`: CSDL MySQL 8.0 lắng nghe tại cổng `3306`.
@@ -115,7 +115,18 @@ Lệnh này sẽ khởi tạo 8 containers:
 7. `isql_mssql_init`: chạy một lần rồi thoát, tạo database `sql_practice`, login và thủ tục cô lập sandbox (`docker/mssql/init-app-login.sql`).
 8. `isql_mssql_watchdog`: hủy phiên SQL của người dùng chạy quá lâu (`docker/mssql/watchdog.sql`).
 
-Bài làm được chấm ngay trong request, **không cần chạy queue worker**.
+9. `isql_queue`: worker chấm bài đã nộp (hàng đợi `grading` trên Redis), dùng chung image với `isql_php`.
+
+**`vendor` nằm trong volume `isql_vendor`** (đọc qua ổ gắn từ Windows làm mỗi request mất vài giây). Container không dùng thư mục `backend/vendor` trên máy: luôn chạy composer bằng `docker exec isql_php composer ...`; sau khi kéo mã có `composer.lock` mới thì chạy `composer install` trong container rồi `docker restart isql_queue`. Thư mục trên máy (nếu có, cho IDE) không tự cập nhật theo. Lần dựng đầu tiên, `isql_queue` khởi động lại liên tục cho tới khi cài xong thư viện.
+
+**Chấm bài.** Nộp cả bài (bài thi, bài tập) chỉ đóng lượt làm rồi đưa vào hàng đợi; điểm xuất hiện sau khi worker chấm xong. Nộp từng câu và nút "Chạy" vẫn trả kết quả ngay.
+
+- Cần chạy `php artisan migrate` (cột `grading_status`, `grading_error` của `activity_attempts`).
+- Worker nạp code một lần: sửa code backend thì chạy `docker restart isql_queue`.
+- Chạy không dùng Docker: `php artisan queue:work redis --queue=grading --timeout=600`, đặt `REDIS_QUEUE_RETRY_AFTER=900`.
+- Kết quả đáp án của câu DDL, DML, trigger được lưu 1 ngày trong cache và tự đổi khi sửa câu hỏi. Script dùng `GETDATE`, `NEWID`, `RAND`... không được lưu. Đổi cách chấm trong code thì tăng `REFERENCE_CACHE_VERSION`.
+- Lượt chấm lỗi hoặc bị kẹt: `php artisan grading:retry` (lỗi nằm ở cột `grading_error`).
+- Mỗi lúc chỉ **một** lượt chạy SQL trong sandbox (khóa chung `SandboxLock`), để các lượt không khóa lẫn nhau và bị chấm sai. Không đủ chỗ trong `SQLSRV_LOCK_WAIT` giây (mặc định 20) thì trả 503.
 
 #### Bước 3: Cài đặt thư viện PHP (Composer)
 

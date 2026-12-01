@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Jobs\GradeActivityAttemptJob;
 use App\Models\ActivityAttempt;
 use App\Models\Assignment;
 use App\Models\AssignmentProblem;
@@ -11,12 +12,13 @@ use App\Models\ExamAdmission;
 use App\Models\Problem;
 use App\Models\Submission;
 use App\Models\User;
+use App\Models\WorkspaceSubmissionResult;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
 /**
  * Lượt làm bài của sinh viên cho một hoạt động (bài tập hoặc ca thi): kiểm tra quyền vào, nháp, vi phạm,
- * nộp / hết giờ và dựng phản hồi cho frontend (WorkspaceExamContext).
+ * nộp / hết giờ và dựng phản hồi cho frontend (WorkspaceExamContext). Chấm bài chạy qua hàng đợi.
  *
  * Tách từ Student/ActivityAttemptController. Việc chấm từng bài nằm ở ActivityAttemptGradingService.
  * Lỗi nghiệp vụ ném HttpException (abort) nên sẽ thành JSON {message, detail} theo chuẩn của API.
@@ -404,24 +406,62 @@ class ActivityAttemptService
     }
 
     /**
-     * Chấm mọi bài của hoạt động từ bản nháp rồi đóng lượt làm. Đã nộp rồi thì không làm gì.
+     * Đóng lượt làm rồi đưa việc chấm vào hàng đợi `grading`. Đã nộp rồi thì không làm gì. Đóng lượt trước khi chấm,
+     * nên hai request nộp chồng nhau chỉ tạo một lượt chấm.
      *
-     * @return array<int, array<string, mixed>> kết quả từng bài (điểm bị ẩn nếu hoạt động ẩn điểm)
+     * @return array<int, array<string, mixed>> kết quả từng bài nếu đã chấm xong ngay (hàng đợi `sync`), ngược lại rỗng
      */
     protected function finishAttempt(Assignment $activity, ActivityAttempt $attempt, User $user, string $source, string $reason): array
     {
-        if ($attempt->status === 'submitted') {
+        $closed = DB::transaction(function () use ($attempt, $reason) {
+            $current = ActivityAttempt::where('assignment_id', $attempt->assignment_id)
+                ->where('user_id', $attempt->user_id)
+                ->lockForUpdate()
+                ->first();
+            if (!$current || $current->status === 'submitted') {
+                return false;
+            }
+
+            $attempt->status = 'submitted';
+            $attempt->submitted_at = now()->startOfSecond();
+            $attempt->finish_reason = $reason;
+            $attempt->grading_status = ActivityAttempt::GRADING_PENDING;
+            $attempt->grading_error = null;
+            $attempt->save();
+
+            return true;
+        });
+
+        if (!$closed) {
             return [];
         }
 
-        $members = AssignmentProblem::where('assignment_id', $activity->id)
-            ->orderBy('order_index')
-            ->get();
+        GradeActivityAttemptJob::dispatch((string) $activity->id, (string) $user->id, $source, $attempt->submitted_at->toDateTimeString())
+            ->onQueue('grading');
 
+        return $this->gradedResults($activity, (string) $user->id, $attempt->submitted_at->toDateTimeString());
+    }
+
+    /**
+     * Chấm một lượt đã nộp (gọi từ job). Chạy lại được: bài đã chấm của lượt này được giữ nguyên. Lượt đã được giám thị
+     * mở khóa hoặc nộp lại thì bỏ qua.
+     */
+    public function gradeAttempt(string $activityId, string $userId, string $source, string $submittedAt): void
+    {
+        if (!$this->isAwaitingGrade($activityId, $userId, $submittedAt)) {
+            return;
+        }
+
+        $activity = Assignment::findOrFail($activityId);
+        $user = User::findOrFail($userId);
+        $attempt = $this->getAttempt($activityId, $userId);
         $drafts = is_array($attempt->drafts) ? $attempt->drafts : [];
-        $results = [];
+        $members = AssignmentProblem::where('assignment_id', $activity->id)->orderBy('order_index')->get();
 
         foreach ($members as $member) {
+            if ($this->wholeSubmissions($activityId, $userId, $submittedAt)->where('problem_id', $member->problem_id)->exists()) {
+                continue;
+            }
             $problem = Problem::with(['testCases.scripts', 'sqlSolutions', 'stageExercises'])->find($member->problem_id);
             if (!$problem) {
                 continue;
@@ -430,9 +470,97 @@ class ActivityAttemptService
             $draft = is_array($drafts[$problem->id] ?? null) ? $drafts[$problem->id] : [];
             $parts = !empty($member->workspace_parts) ? $member->workspace_parts : ($problem->workspace_parts ?: ['SQL']);
 
-            $sub = $this->grader->gradeAndStore($user, $activity, $member, $problem, $source, $draft, $parts);
+            $sub = $this->grader->gradeAndStore($user, $activity, $member, $problem, $source, $draft, $parts, $attempt->submitted_at);
+
+            // Giám thị có thể mở khóa trong lúc đang chấm: bỏ kết quả của lượt đã bị hủy.
+            if (!$this->isAwaitingGrade($activityId, $userId, $submittedAt)) {
+                WorkspaceSubmissionResult::where('submission_id', $sub->id)->delete();
+                $sub->delete();
+
+                return;
+            }
+        }
+
+        $this->setGradingState($activityId, $userId, $submittedAt, ActivityAttempt::GRADING_DONE);
+    }
+
+    public function markGradingFailed(string $activityId, string $userId, string $submittedAt, string $error): void
+    {
+        $this->setGradingState($activityId, $userId, $submittedAt, ActivityAttempt::GRADING_FAILED, mb_substr($error, 0, 500));
+    }
+
+    /**
+     * Đưa lại vào hàng đợi các lượt chấm lỗi, và các lượt chờ chấm lâu hơn $olderThanMinutes phút (job bị mất).
+     */
+    public function redispatchUngraded(int $olderThanMinutes): int
+    {
+        $attempts = ActivityAttempt::where('status', 'submitted')
+            ->where(function ($query) use ($olderThanMinutes) {
+                $query->where('grading_status', ActivityAttempt::GRADING_FAILED)
+                    ->orWhere(fn ($pending) => $pending->where('grading_status', ActivityAttempt::GRADING_PENDING)
+                        ->where('submitted_at', '<=', now()->subMinutes($olderThanMinutes)));
+            })
+            ->get();
+
+        foreach ($attempts as $attempt) {
+            $activity = Assignment::find($attempt->assignment_id);
+            $submittedAt = $attempt->submitted_at->toDateTimeString();
+            $this->setGradingState($attempt->assignment_id, $attempt->user_id, $submittedAt, ActivityAttempt::GRADING_PENDING);
+            GradeActivityAttemptJob::dispatch(
+                (string) $attempt->assignment_id,
+                (string) $attempt->user_id,
+                $activity?->examination_id ? 'ExamSession' : 'Assignments',
+                $submittedAt
+            )->onQueue('grading');
+        }
+
+        return $attempts->count();
+    }
+
+    private function isAwaitingGrade(string $activityId, string $userId, string $submittedAt): bool
+    {
+        return ActivityAttempt::where('assignment_id', $activityId)
+            ->where('user_id', $userId)
+            ->where('status', 'submitted')
+            ->where('submitted_at', $submittedAt)
+            ->where('grading_status', '!=', ActivityAttempt::GRADING_DONE)
+            ->exists();
+    }
+
+    private function setGradingState(string $activityId, string $userId, string $submittedAt, string $state, ?string $error = null): void
+    {
+        ActivityAttempt::where('assignment_id', $activityId)
+            ->where('user_id', $userId)
+            ->where('status', 'submitted')
+            ->where('submitted_at', $submittedAt)
+            ->update(['grading_status' => $state, 'grading_error' => $error]);
+    }
+
+    /** Bài nộp toàn bài của đúng lượt nộp này (không tính lần nộp từng câu). */
+    private function wholeSubmissions(string $activityId, string $userId, string $submittedAt)
+    {
+        return Submission::where('user_id', $userId)
+            ->where('context', $activityId)
+            ->whereIn('source', ['Assignments', 'ExamSession', 'Assignment'])
+            ->where('submitted_at', $submittedAt)
+            ->whereDoesntHave('workspaceResult', function ($q) {
+                $q->whereRaw("JSON_EXTRACT(sections, '$[0]._questionSubmission.part') IS NOT NULL");
+            });
+    }
+
+    /** @return array<int, array<string, mixed>> điểm bị ẩn nếu hoạt động ẩn điểm */
+    private function gradedResults(Assignment $activity, string $userId, string $submittedAt): array
+    {
+        $submissions = $this->wholeSubmissions((string) $activity->id, $userId, $submittedAt)->get()->keyBy('problem_id');
+        $results = [];
+
+        foreach (AssignmentProblem::where('assignment_id', $activity->id)->orderBy('order_index')->get() as $member) {
+            $sub = $submissions->get($member->problem_id);
+            if (!$sub) {
+                continue;
+            }
             $results[] = [
-                'problemId'    => (string) $problem->id,
+                'problemId'    => (string) $member->problem_id,
                 'submissionId' => (string) $sub->id,
                 'status'       => $activity->show_scores_after_submit ? $sub->result : 'Submitted',
                 'score'        => $activity->show_scores_after_submit ? (float) $sub->score : null,
@@ -440,11 +568,6 @@ class ActivityAttemptService
                 'scoreVisible' => (bool) $activity->show_scores_after_submit,
             ];
         }
-
-        $attempt->status = 'submitted';
-        $attempt->submitted_at = now();
-        $attempt->finish_reason = $reason;
-        $attempt->save();
 
         return $results;
     }
@@ -493,6 +616,7 @@ class ActivityAttemptService
             'startedAt'             => $attempt && $attempt->started_at ? $attempt->started_at->toISOString() : null,
             'submittedAt'           => $attempt && $attempt->submitted_at ? $attempt->submitted_at->toISOString() : null,
             'finishReason'          => $attempt ? $attempt->finish_reason : null,
+            'gradingStatus'         => $attempt ? $attempt->grading_status : null,
         ];
     }
 }

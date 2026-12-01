@@ -325,6 +325,8 @@ export const workspace: Dictionary = {
   "Resize problem and editor panes": "Đổi kích thước khung đề bài và trình soạn thảo",
   "Reset SQL query": "Đặt lại truy vấn SQL",
   "Format SQL indentation": "Định dạng thụt lề SQL",
+  "Your work was saved but could not be graded yet.": "Bài của bạn đã được lưu nhưng chưa chấm được.",
+  "Your work is waiting to be graded. Results will appear later.": "Bài của bạn đang chờ chấm. Kết quả sẽ hiện sau.",
   "Draft saved locally": "Bản nháp đã lưu trên máy",
   "Restore editor layout": "Khôi phục bố cục trình soạn thảo",
   "Expand SQL editor": "Mở rộng trình soạn thảo SQL",

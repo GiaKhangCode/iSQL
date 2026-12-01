@@ -305,7 +305,7 @@ class ActivityAttemptTest extends TestCase
         $this->assertEqualsCanonicalizing([
             'activityId', 'examMode', 'examViolationLimit', 'problemIds', 'closesAt', 'serverNow', 'showScoresAfterSubmit',
             'maxSubmissions', 'submissionCounts', 'status', 'violationCount', 'departureCount', 'drafts', 'startedAt',
-            'submittedAt', 'finishReason',
+            'submittedAt', 'finishReason', 'gradingStatus',
         ], array_keys($json));
         $this->assertSame(3, $json['maxSubmissions']);
         // Giới hạn vi phạm luôn >= 1, kể cả khi cấu hình 0.
