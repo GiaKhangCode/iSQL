@@ -5,6 +5,8 @@
 /backend/public/build
 /backend/public/hot
 /backend/public/storage
+# Ảnh người dùng tải lên (banner ca thi)
+/backend/public/uploads/
 /backend/storage/*.key
 /backend/vendor
 /backend/.env
