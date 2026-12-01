@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Teacher;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\AssignmentRequest;
+use App\Http\Requests\BannerUploadRequest;
 use App\Services\AssignmentService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -110,13 +111,8 @@ class AssignmentController extends Controller
         return array_values(array_unique(array_filter($classIds, fn ($v) => is_string($v) && trim($v) !== '')));
     }
 
-    public function uploadBanner(Request $request): JsonResponse
+    public function uploadBanner(BannerUploadRequest $request): JsonResponse
     {
-        $request->validate([
-            'banner' => 'required|file|max:6144',
-            'source' => 'required|file|max:8192',
-        ]);
-
         $result = $this->assignmentService->uploadBanner(
             $request->file('banner'),
             $request->file('source'),
