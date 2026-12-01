@@ -36,5 +36,23 @@ class AppServiceProvider extends ServiceProvider
                     'detail'  => 'Bạn đăng nhập sai quá nhiều lần. Vui lòng thử lại sau ít phút.',
                 ], 429));
         });
+
+        // Quên mật khẩu: giới hạn theo email để không dò được mã và không dội thư vào hộp thư người khác;
+        // thêm trần theo IP (đủ rộng cho cả phòng máy dùng chung một IP) để không quét hàng loạt email.
+        $otpLimits = fn (int $perEmail, int $perIp) => function (Request $request) use ($perEmail, $perIp) {
+            $email = Str::lower(trim((string) $request->input('email')));
+            $tooMany = fn () => response()->json([
+                'message' => 'Too Many Attempts.',
+                'detail'  => 'Bạn thao tác quá nhiều lần. Vui lòng thử lại sau ít phút.',
+            ], 429);
+
+            return [
+                Limit::perMinutes(15, $perEmail)->by('email|' . $email)->response($tooMany),
+                Limit::perMinutes(15, $perIp)->by('ip|' . $request->ip())->response($tooMany),
+            ];
+        };
+
+        RateLimiter::for('otp-send', $otpLimits(3, 60));
+        RateLimiter::for('otp-check', $otpLimits(10, 200));
     }
 }
