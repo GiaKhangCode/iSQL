@@ -15,6 +15,7 @@ use App\Services\Concerns\PaginatesByTime;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -1379,6 +1380,25 @@ class AssignmentService
     }
 
     /**
+     * Lần nộp chính thức (bỏ các lần lưu từng câu) của sinh viên trong các hoạt động, gom theo hoạt động.
+     */
+    private function officialSubmissionsByActivity(User $student, array $activityIds): Collection
+    {
+        if (empty($activityIds)) {
+            return collect();
+        }
+
+        return Submission::where('user_id', $student->id)
+            ->whereIn('context', $activityIds)
+            ->whereIn('source', ['Assignments', 'ExamSession', 'Assignment'])
+            ->whereDoesntHave('workspaceResult', function ($q) {
+                $q->whereRaw("JSON_EXTRACT(sections, '$[0]._questionSubmission.part') IS NOT NULL");
+            })
+            ->get(['id', 'problem_id', 'context', 'result', 'score', 'evaluated_score'])
+            ->groupBy('context');
+    }
+
+    /**
      * Get student's enrolled classes, assignments, deadlines, and problems.
      * Corresponds to GET /api/student/assignments in SQL-UIT
      */
@@ -1448,6 +1468,10 @@ class AssignmentService
             ->get()
             ->keyBy('assignment_id');
 
+        // Dữ liệu theo từng bài được nạp một lần cho cả danh sách.
+        $unlocked = $admissionService->unlockedAdmissions(request(), $currentUser, $studentAssignments);
+        $subsByActivity = $this->officialSubmissionsByActivity($currentUser, $studentAssignments->pluck('id')->all());
+
         $assignmentsRes = [];
         $deadlinesRes = [];
         $individual = [];
@@ -1461,7 +1485,7 @@ class AssignmentService
             }
 
             $now = now();
-            $admissionUnlocked = $admissionService->hasUnlockedAdmission(request(), $currentUser, $a);
+            $admissionUnlocked = $unlocked[$a->id];
             $attempt = $attemptsMap->get($a->id);
             $isOpen = (empty($a->opens) || $a->opens <= $now)
                 && (!$a->admission_required || $admissionUnlocked || ($attempt && $attempt->status === 'submitted'));
@@ -1475,15 +1499,7 @@ class AssignmentService
             $aProblems = $a->assignmentProblems ?? collect([]);
             $pIds = $aProblems->pluck('problem_id')->all();
 
-            // Submissions by this student (exclude per-question partial saves)
-            $subs = Submission::where('user_id', $currentUser->id)
-                ->whereIn('problem_id', $pIds)
-                ->where('context', $a->id)
-                ->whereIn('source', ['Assignments', 'ExamSession', 'Assignment'])
-                ->whereDoesntHave('workspaceResult', function ($q) {
-                    $q->whereRaw("JSON_EXTRACT(sections, '$[0]._questionSubmission.part') IS NOT NULL");
-                })
-                ->get();
+            $subs = $subsByActivity->get($a->id, collect())->whereIn('problem_id', $pIds);
 
             $solvedCount = $subs->where('result', 'Accepted')->pluck('problem_id')->unique()->count();
             $attemptedCount = $subs->pluck('problem_id')->unique()->count();
@@ -1543,7 +1559,7 @@ class AssignmentService
             if ($isOpen && $a->is_exam_session) {
                 // Chưa bắt đầu làm bài thì không lộ tên, độ khó và chủ đề của bài trong đề thi.
                 $started = $attempt || $subs->isNotEmpty();
-                $probs = Problem::whereIn('id', $pIds)->get();
+                $probs = $aProblems->pluck('problem')->filter()->sortBy('id');
                 foreach ($probs as $p) {
                     $ap = $aProblems->firstWhere('problem_id', $p->id);
                     $problemDetails[] = [
