@@ -26,8 +26,8 @@ use Illuminate\Support\Str;
 
 const ACTIVITY = 'loadtest-exam-activity';
 const DOMAIN = '@loadtest.local';
-/** Bài thi mẫu (QLPT, 4 mã đề, mỗi mã 9 câu DDL/DQL/Trigger) do UitExaminationSeeder tạo. */
-const TEMPLATE = '65a97d68-2720-4a06-a374-030fcf1131f5';
+/** Số hiệu bài toán của bài thi mẫu (QLPT, 4 mã đề) do UitExaminationSeeder tạo; ID đổi sau mỗi lần seed lại. */
+const TEMPLATE_PROBLEM = 'QLPT';
 
 if (!app()->environment('local')) {
     fwrite(STDERR, "Chỉ chạy với APP_ENV=local.\n");
@@ -153,8 +153,19 @@ function setup(int $total, string $dataFile): void
         throw new RuntimeException('Dữ liệu tạm đã tồn tại; chạy cleanup trước.');
     }
 
-    $template = Assignment::findOrFail(TEMPLATE);
-    $member = DB::table('assignment_problems')->where('assignment_id', TEMPLATE)->first();
+    // Ca thi sớm nhất của bài toán mẫu có chia mã đề.
+    $member = DB::table('assignment_problems as m')
+        ->join('assignments as a', 'a.id', '=', 'm.assignment_id')
+        ->join('problems as p', 'p.id', '=', 'm.problem_id')
+        ->whereNotNull('a.examination_id')
+        ->where('p.number', TEMPLATE_PROBLEM)
+        ->where('m.question_selection', 'like', '%_variants%')
+        ->orderBy('a.opens')->orderBy('a.id')
+        ->first(['m.*']);
+    if (!$member) {
+        throw new RuntimeException('Chưa có bài thi mẫu; chạy các seeder Uit* (xem load-tests/README.md).');
+    }
+    $template = Assignment::findOrFail($member->assignment_id);
     $problem = Problem::with(['sqlSolutions', 'stageExercises'])->findOrFail($member->problem_id);
     $variants = json_decode($member->question_selection, true)['_variants'];
 
