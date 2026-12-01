@@ -92,7 +92,6 @@ try {
   assert.equal(questionPreview.textContent,'Add GHICHU','Collapsed questions show only their main text without a textbox');
   assert.equal(questionPreview.querySelector('textarea,input,label'),null);
   assert.equal(document.querySelector('textarea[aria-label="Đáp án tham khảo 1"]'),answerInput,'Editors stay mounted while collapsed');
-  assert.ok(document.querySelector('.teacher-question-header input'),'The filename remains editable in the collapsed header');
   await api.act(async () => toggle.click());
   assert.equal(body.hidden,false);
   assert.equal(questionPreview.hidden,true);

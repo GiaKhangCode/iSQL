@@ -6,12 +6,14 @@ export type DatabaseLibrarySqlImport = {
 };
 
 export class DatabaseLibrarySqlImportError extends Error {
-  constructor(
-    readonly kind: "empty" | "no-supported-statements" | "unsupported-statement",
-    readonly command = "",
-  ) {
+  readonly kind: "empty" | "no-supported-statements" | "unsupported-statement";
+  readonly command: string;
+
+  constructor(kind: "empty" | "no-supported-statements" | "unsupported-statement", command = "") {
     super(kind);
     this.name = "DatabaseLibrarySqlImportError";
+    this.kind = kind;
+    this.command = command;
   }
 }
 

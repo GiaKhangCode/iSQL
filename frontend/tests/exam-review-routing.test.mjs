@@ -34,6 +34,7 @@ export{act,Simulate};export function mount(node,path){const root=createRoot(node
 `,resolveDir:process.cwd(),loader:'tsx'},bundle:true,write:false,platform:'node',format:'cjs',jsx:'automatic',loader:{'.css':'empty'},logLevel:'silent',plugins:[{name:'review-adapters',setup(builder){
  const stub=(filter,contents)=>builder.onLoad({filter},()=>({contents,loader:'tsx',resolveDir:process.cwd()}));
  stub(/[\\/]teacherService\.ts$/,'export const teacherService=globalThis.__reviewApi;');
+ stub(/[\\/]AuthContext\.tsx$/,'export const useAuth=()=>({session:{id:"teacher",name:"Teacher",account_type:"staff"},permissions:["results.grade","results.view_all"]});');
  stub(/[\\/]LanguageContext\.tsx$/,'export const useLanguage=()=>({locale:"en-US",t:(text,values={})=>text.replace(/\\{(\\w+)\\}/g,(_,key)=>values[key]??"")});');
  stub(/[\\/]TranslatedText\.tsx$/,'export function TranslatedText({children}){return <>{children}</>;}');
  stub(/@uiw[\\/]react-codemirror[\\/].*index\.js$/,'export default function CodeMirror(props){return <pre aria-label={props["aria-label"]}>{props.value}</pre>;}');
@@ -53,7 +54,7 @@ try{
  globalThis.__reviewApi.getStudentWork=async()=>({...detail,id:'unsubmitted',isSubmitted:false,status:'Not submitted',submittedAt:null,attemptHistory:[],reviewSections:detail.reviewSections.map(section=>({...section,questions:section.questions.map(q=>({...q,studentSql:'',result:null}))}))});
  await api.act(async()=>{root=api.mount(document.getElementById('root'),'/teacher/exams/A/students/s/problems/p/review');});
  assert.ok(document.querySelector('.teacher-review-workspace'));
- assert.ok(document.body.textContent.includes('Sinh viên chưa nộp bài'));
+ assert.ok(document.querySelector('.review-grading-panel').textContent.includes('Not submitted'));
  assert.equal(document.querySelector('.review-back-link').getAttribute('href'),'/teacher/exams/A/grade');
  assert.equal(document.querySelector('.review-save-button').disabled,true);
  assert.equal(document.querySelector('input[aria-label="Final score"]').disabled,true);
