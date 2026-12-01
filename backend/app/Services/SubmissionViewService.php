@@ -295,7 +295,7 @@ class SubmissionViewService
     protected function gradeHistoryPayload(Submission $sub): array
     {
         return SubmissionGradeLog::where('submission_id', $sub->id)->with('grader')
-            ->orderByDesc('graded_at')->get()
+            ->orderByDesc('graded_at')->orderByDesc('id')->get()
             ->map(fn (SubmissionGradeLog $row) => [
                 'kind'           => (string) $row->kind,
                 'graderId'       => $row->grader_id ? (string) $row->grader_id : null,
