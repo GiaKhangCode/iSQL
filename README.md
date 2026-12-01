@@ -105,13 +105,15 @@ cp backend/.env.example backend/.env
 docker compose -f docker/docker-compose.yml up -d --build
 ```
 
-Lệnh này sẽ khởi tạo 6 containers:
-1. `isql_php`: PHP 8.3-FPM tích hợp `pdo_mysql`, `pdo_sqlsrv`, `sqlsrv`, `redis`.
+Lệnh này sẽ khởi tạo 8 containers:
+1. `isql_php`: PHP 8.3-FPM tích hợp `pdo_mysql`, `pdo_sqlsrv`, `sqlsrv`, `redis`; tối đa 20 tiến trình (`docker/php-fpm-pool.conf`).
 2. `isql_nginx`: Web Server Nginx lắng nghe tại cổng `8000`.
 3. `isql_mysql`: CSDL MySQL 8.0 lắng nghe tại cổng `3306`.
 4. `isql_redis`: Bộ nhớ đệm (cache) của ứng dụng, cổng `6379`.
 5. `isql_phpmyadmin`: Giao diện quản trị MySQL lắng nghe tại cổng `8080`.
-6. `isql_mssql`: Microsoft SQL Server 2022 (Sandbox thực thi & chấm bài SQL), cổng `1433`. Database `sql_practice` được backend tự tạo ở lần đầu chạy mã SQL.
+6. `isql_mssql`: Microsoft SQL Server 2022 (Sandbox thực thi & chấm bài SQL), cổng `1433`.
+7. `isql_mssql_init`: chạy một lần rồi thoát, tạo database `sql_practice`, login và thủ tục cô lập sandbox (`docker/mssql/init-app-login.sql`).
+8. `isql_mssql_watchdog`: hủy phiên SQL của người dùng chạy quá lâu (`docker/mssql/watchdog.sql`).
 
 Bài làm được chấm ngay trong request, **không cần chạy queue worker**.
 
@@ -217,8 +219,23 @@ npm run build
 | **Backend REST API**  | [http://localhost:8000](http://localhost:8000) | Gốc API của Nginx (VD: `http://localhost:8000/api/auth/me`)                            |
 | **phpMyAdmin**        | [http://localhost:8080](http://localhost:8080) | Server: `mysql` \| User: `root` \| Password: `root`                                    |
 | **MySQL 8.0**         | `localhost:3306`                               | User: `root` \| Password: `root` \| Database: `sql_uit`                                |
-| **SQL Server 2022**   | `localhost:1433`                               | User: `sa` \| Password: `YourSecurePassword123!` \| Database: `sql_practice` (Sandbox) |
+| **SQL Server 2022**   | `localhost:1433`                               | Quản trị: `sa` \| `YourSecurePassword123!`. Ứng dụng: `isql_app` \| Database: `sql_practice` (Sandbox) |
 | **Redis**             | `localhost:6379`                               | Cache                                                                                  |
+
+Các cổng 8000, 8080, 3306, 1433 và 6379 chỉ nhận kết nối từ chính máy chạy Docker (`127.0.0.1`).
+
+Database `sql_practice` và login `isql_app` do service `mssql-init` tạo mỗi khi khởi động (script `docker/mssql/init-app-login.sql`). Đổi mật khẩu bằng biến môi trường `SQLSRV_APP_PASSWORD` trước khi chạy `docker compose`.
+
+SQL do người dùng viết không chạy bằng `isql_app`: mỗi schema sandbox có một user riêng chỉ có quyền trên schema đó, được tạo bởi các thủ tục có chữ ký trong cùng script. **Sau khi cập nhật mã, phải chạy lại script** (`docker compose -f docker/docker-compose.yml up -d mssql-init mssql-watchdog`), nếu không chức năng chạy SQL sẽ lỗi.
+
+Kiểm tra cô lập sandbox (dựng database tạm bằng chính script trên, không đụng `sql_practice`), chạy sau mỗi lần sửa script hoặc `SandboxExecutor`:
+
+```bash
+# Git Bash / Linux, trong thư mục iSQL/
+docker exec -i -u www-data -e SA_PASSWORD='YourSecurePassword123!' isql_php php scripts/sandbox_attacks.php < docker/mssql/init-app-login.sql
+```
+
+Service `mssql-watchdog` (`docker/mssql/watchdog.sql`) hủy phiên SQL của người dùng chạy quá 45 giây, vì thời gian chờ của ứng dụng không ngắt được mọi vòng lặp. Mật khẩu đặt bằng `SQLSRV_WATCHDOG_PASSWORD`. Chạy SQL Server ngoài Docker Compose thì phải tự chạy script này.
 
 ---
 

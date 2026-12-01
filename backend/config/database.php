@@ -103,8 +103,14 @@ return [
             'host' => env('SQLSRV_HOST', '127.0.0.1'),
             'port' => env('SQLSRV_PORT', '1433'),
             'database' => env('SQLSRV_DATABASE', 'sql_practice'),
-            'username' => env('SQLSRV_USERNAME', 'sa'),
-            'password' => env('SQLSRV_PASSWORD', 'YourSecurePassword123!'),
+            // Login riêng của ứng dụng (docker/mssql/init-app-login.sql), không dùng sa.
+            'username' => env('SQLSRV_USERNAME', 'isql_app'),
+            'password' => env('SQLSRV_PASSWORD', ''),
+            // Giây tối đa cho một câu lệnh và mili giây tối đa chờ khóa; 0 = không giới hạn.
+            'query_timeout' => (int) env('SQLSRV_QUERY_TIMEOUT', 15),
+            'lock_timeout_ms' => (int) env('SQLSRV_LOCK_TIMEOUT_MS', 5000),
+            // Giây tối đa cho cả một lượt chạy SQL của người dùng (nhiều câu lệnh cộng lại).
+            'run_timeout' => (int) env('SQLSRV_RUN_TIMEOUT', 30),
             'charset' => env('DB_CHARSET', 'utf8'),
             'prefix' => '',
             'prefix_indexes' => true,

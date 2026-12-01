@@ -7,6 +7,8 @@ services:
     restart: unless-stopped
     volumes:
       - ../backend:/var/www/html
+      # Tên zz- để nạp sau file pool mặc định của image.
+      - ./php-fpm-pool.conf:/usr/local/etc/php-fpm.d/zz-isql.conf:ro
     environment:
       - DB_CONNECTION=mysql
       - DB_HOST=mysql
@@ -19,16 +21,18 @@ services:
       - SQLSRV_HOST=mssql
       - SQLSRV_PORT=1433
       - SQLSRV_DATABASE=sql_practice
-      - SQLSRV_USERNAME=sa
-      - SQLSRV_PASSWORD=YourSecurePassword123!
+      - SQLSRV_USERNAME=isql_app
+      - SQLSRV_PASSWORD=${SQLSRV_APP_PASSWORD:-IsqlAppDev123!}
       - SQLSRV_TRUST_SERVER_CERTIFICATE=true
     depends_on:
       mysql:
         condition: service_healthy
       redis:
         condition: service_started
-      mssql:
-        condition: service_healthy
+      mssql-init:
+        condition: service_completed_successfully
+      mssql-watchdog:
+        condition: service_started
     networks:
       - isql_network
 
@@ -37,7 +41,7 @@ services:
     container_name: isql_nginx
     restart: unless-stopped
     ports:
-      - "8000:80"
+      - "127.0.0.1:8000:80"
     volumes:
       - ../backend:/var/www/html
       - ./nginx.conf:/etc/nginx/conf.d/default.conf
@@ -51,7 +55,7 @@ services:
     container_name: isql_mysql
     restart: unless-stopped
     ports:
-      - "3306:3306"
+      - "127.0.0.1:3306:3306"
     environment:
       MYSQL_DATABASE: sql_uit
       MYSQL_ROOT_PASSWORD: root
@@ -70,7 +74,7 @@ services:
     container_name: isql_redis
     restart: unless-stopped
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - isql_redis_data:/data
     networks:
@@ -81,7 +85,7 @@ services:
     container_name: isql_phpmyadmin
     restart: unless-stopped
     ports:
-      - "8080:80"
+      - "127.0.0.1:8080:80"
     environment:
       PMA_HOST: mysql
       PMA_PORT: 3306
@@ -97,7 +101,7 @@ services:
     container_name: isql_mssql
     restart: unless-stopped
     ports:
-      - "1433:1433"
+      - "127.0.0.1:1433:1433"
     environment:
       ACCEPT_EULA: "Y"
       MSSQL_SA_PASSWORD: "YourSecurePassword123!"
@@ -112,6 +116,44 @@ services:
       timeout: 5s
       retries: 10
       start_period: 15s
+
+  # Chạy một lần rồi thoát: tạo database sql_practice và login isql_app cho ứng dụng.
+  mssql-init:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: isql_mssql_init
+    restart: "no"
+    environment:
+      MSSQL_SA_PASSWORD: "YourSecurePassword123!"
+      APP_PASSWORD: ${SQLSRV_APP_PASSWORD:-IsqlAppDev123!}
+      WATCHDOG_PASSWORD: ${SQLSRV_WATCHDOG_PASSWORD:-IsqlWatchDev123!}
+    volumes:
+      - ./mssql:/init:ro
+    entrypoint: ["/bin/bash", "-c"]
+    # sqlcmd đọc biến APP_PASSWORD từ môi trường, mật khẩu không nằm trên dòng lệnh.
+    command: ['/opt/mssql-tools18/bin/sqlcmd -S mssql -U sa -P "$$MSSQL_SA_PASSWORD" -C -b -i /init/init-app-login.sql']
+    depends_on:
+      mssql:
+        condition: service_healthy
+    networks:
+      - isql_network
+
+  # Hủy phiên SQL của người dùng chạy quá lâu mà thời gian chờ của ứng dụng không ngắt được.
+  mssql-watchdog:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: isql_mssql_watchdog
+    restart: unless-stopped
+    environment:
+      WATCHDOG_PASSWORD: ${SQLSRV_WATCHDOG_PASSWORD:-IsqlWatchDev123!}
+      MAX_SECONDS: "45"
+    volumes:
+      - ./mssql:/init:ro
+    entrypoint: ["/bin/bash", "-c"]
+    command: ['SQLCMDPASSWORD="$$WATCHDOG_PASSWORD" exec /opt/mssql-tools18/bin/sqlcmd -S mssql -U isql_watchdog -C -b -i /init/watchdog.sql']
+    depends_on:
+      mssql-init:
+        condition: service_completed_successfully
+    networks:
+      - isql_network
 
 networks:
   isql_network:

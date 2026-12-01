@@ -35,6 +35,15 @@ class ActivityAttemptService
     ) {
     }
 
+    /**
+     * Sinh viên chỉ được ghi bài vào hoạt động đã công bố, đang mở, được giao cho mình, không bị khóa và đã qua
+     * bước vào ca thi nếu bắt buộc. Dùng cho các đường nộp bài ngoài lượt làm (/api/problems/{id}/...).
+     */
+    public function assertMaySubmit(?Request $request, User $user, string $activityId): void
+    {
+        $this->resolveActivity($request, $activityId, $user, false);
+    }
+
     /** GET: trạng thái lượt làm. Hết giờ mà chưa nộp thì tự nộp (timeout). */
     public function show(?Request $request, User $user, string $activityId, string $source): array
     {

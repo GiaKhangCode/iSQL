@@ -57,9 +57,19 @@ class SandboxService
     public function cleanSchema(\PDO $pdo, string $schemaName): void
     {
         $safe = $this->sanitizeSchemaName($schemaName);
-        $stmt = $pdo->prepare('SELECT schema_id FROM sys.schemas WHERE name = ?');
-        $stmt->execute([$safe]);
-        if (!$stmt->fetchColumn()) {
+        // `dbo` giữ các thủ tục quản lý sandbox; không bao giờ dọn schema hệ thống.
+        if (preg_match('/^(dbo|sys|guest|information_schema|db_[a-z]+)$/i', $safe)) {
+            throw new \InvalidArgumentException("Refusing to clean the {$safe} schema.");
+        }
+        // Đường nhanh cho schema trống hoặc chưa tồn tại (trigger và khóa ngoại chỉ có khi còn bảng).
+        $stmt = $pdo->prepare(
+            'SELECT (SELECT COUNT(*) FROM sys.objects WHERE schema_id = SCHEMA_ID(?))
+                  + (SELECT COUNT(*) FROM sys.types WHERE schema_id = SCHEMA_ID(?) AND is_user_defined = 1)'
+        );
+        $stmt->execute([$safe, $safe]);
+        $count = (int) $stmt->fetchColumn();
+        $stmt->closeCursor();
+        if ($count === 0) {
             return;
         }
 
@@ -67,7 +77,7 @@ class SandboxService
         $trStmt = $pdo->prepare(
             "SELECT tr.name FROM sys.triggers tr
              JOIN sys.tables t ON t.object_id = tr.parent_id
-             WHERE SCHEMA_NAME(t.schema_id) = ? AND t.is_ms_shipped = 0"
+             WHERE t.schema_id = SCHEMA_ID(?) AND t.is_ms_shipped = 0"
         );
         $trStmt->execute([$safe]);
         foreach ($trStmt->fetchAll(\PDO::FETCH_COLUMN) as $trig) {
@@ -81,7 +91,7 @@ class SandboxService
              FROM sys.foreign_keys fk
              JOIN sys.tables t ON t.object_id = fk.parent_object_id
              JOIN sys.tables rt ON rt.object_id = fk.referenced_object_id
-             WHERE (SCHEMA_NAME(t.schema_id) = ? OR SCHEMA_NAME(rt.schema_id) = ?)
+             WHERE (t.schema_id = SCHEMA_ID(?) OR rt.schema_id = SCHEMA_ID(?))
                AND t.is_ms_shipped = 0"
         );
         $fkStmt->execute([$safe, $safe]);
@@ -92,32 +102,53 @@ class SandboxService
             $pdo->exec("ALTER TABLE [{$sName}].[{$tName}] DROP CONSTRAINT IF EXISTS [{$fkName}]");
         }
 
-        // 3. Drop views, procedures, functions in this schema
-        $objStmt = $pdo->prepare(
-            "SELECT name, type FROM sys.objects
-             WHERE SCHEMA_NAME(schema_id) = ? AND type IN ('V', 'P', 'FN', 'IF', 'TF') AND is_ms_shipped = 0"
-        );
-        $objStmt->execute([$safe]);
-        foreach ($objStmt->fetchAll(\PDO::FETCH_ASSOC) as $obj) {
-            $qName = str_replace(']', ']]', $obj['name']);
-            $type = trim((string) $obj['type']);
-            if ($type === 'V') {
-                $pdo->exec("DROP VIEW IF EXISTS [{$safe}].[{$qName}]");
-            } elseif ($type === 'P') {
-                $pdo->exec("DROP PROCEDURE IF EXISTS [{$safe}].[{$qName}]");
-            } else {
-                $pdo->exec("DROP FUNCTION IF EXISTS [{$safe}].[{$qName}]");
+        // 3. Bảng có lịch sử (temporal) phải tắt versioning trước khi xóa.
+        $temporal = $pdo->prepare('SELECT name FROM sys.tables WHERE schema_id = SCHEMA_ID(?) AND temporal_type = 2');
+        $temporal->execute([$safe]);
+        if ($temporal->fetchAll(\PDO::FETCH_COLUMN) !== []) {
+            // Cần quyền CONTROL nên đi qua thủ tục có chữ ký.
+            $unversion = $pdo->prepare('EXEC dbo.sandbox_unversion ?');
+            $unversion->execute([$safe]);
+            while ($unversion->nextRowset()) {
             }
         }
 
-        // 4. Drop all user tables in this schema
-        $tblStmt = $pdo->prepare(
-            "SELECT name FROM sys.tables WHERE SCHEMA_NAME(schema_id) = ? AND is_ms_shipped = 0"
+        // 4. Mọi đối tượng còn lại. Đối tượng phụ thuộc nhau (SCHEMABINDING, kiểu đang được dùng...) xóa được ở lượt
+        // sau, nên lặp đến khi hết hoặc không xóa thêm được gì.
+        $remaining = $pdo->prepare(
+            "SELECT kind, name FROM (
+                 SELECT CASE o.type WHEN 'V' THEN 'VIEW' WHEN 'P' THEN 'PROCEDURE' WHEN 'U' THEN 'TABLE'
+                            WHEN 'SO' THEN 'SEQUENCE' WHEN 'SN' THEN 'SYNONYM' WHEN 'R' THEN 'RULE' WHEN 'D' THEN 'DEFAULT'
+                            ELSE 'FUNCTION' END AS kind, o.name COLLATE DATABASE_DEFAULT AS name
+                 FROM sys.objects o
+                 WHERE o.schema_id = SCHEMA_ID(?) AND o.is_ms_shipped = 0 AND o.parent_object_id = 0
+                   AND o.type IN ('V', 'P', 'FN', 'IF', 'TF', 'U', 'SO', 'SN', 'R', 'D')
+                 UNION ALL
+                 SELECT 'TYPE', t.name COLLATE DATABASE_DEFAULT
+                 FROM sys.types t WHERE t.schema_id = SCHEMA_ID(?) AND t.is_user_defined = 1
+             ) x
+             ORDER BY CASE kind WHEN 'VIEW' THEN 1 WHEN 'PROCEDURE' THEN 2 WHEN 'TABLE' THEN 3 WHEN 'TYPE' THEN 9 ELSE 5 END"
         );
-        $tblStmt->execute([$safe]);
-        foreach ($tblStmt->fetchAll(\PDO::FETCH_COLUMN) as $table) {
-            $qTable = str_replace(']', ']]', $table);
-            $pdo->exec("DROP TABLE IF EXISTS [{$safe}].[{$qTable}]");
+
+        do {
+            $remaining->execute([$safe, $safe]);
+            $objects = $remaining->fetchAll(\PDO::FETCH_NUM);
+            $remaining->closeCursor();
+            $dropped = 0;
+            $error = null;
+            foreach ($objects as [$kind, $name]) {
+                $qName = str_replace(']', ']]', $name);
+                try {
+                    $pdo->exec("DROP {$kind} [{$safe}].[{$qName}]");
+                    $dropped++;
+                } catch (\PDOException $e) {
+                    $error = $e;
+                }
+            }
+        } while ($objects !== [] && $dropped > 0);
+
+        if ($objects !== [] && $error !== null) {
+            throw $error;
         }
     }
 
@@ -128,29 +159,14 @@ class SandboxService
     {
         $safe = $this->sanitizeSchemaName($schemaName);
         $stmt = $pdo->prepare(
-            "SELECT name FROM sys.tables WHERE SCHEMA_NAME(schema_id) = ? AND is_ms_shipped = 0 ORDER BY name"
+            "SELECT name FROM sys.tables WHERE schema_id = SCHEMA_ID(?) AND is_ms_shipped = 0 ORDER BY name"
         );
         $stmt->execute([$safe]);
         return $stmt->fetchAll(\PDO::FETCH_COLUMN) ?: [];
     }
 
     /**
-     * Create isolated schema for student sandbox.
-     */
-    public function createSchema(string $schemaName): bool
-    {
-        try {
-            /** @var \PDO $pdo */
-            $pdo = DB::connection($this->connection)->getPdo();
-            $this->ensureSchema($pdo, $schemaName);
-            return true;
-        } catch (Exception $e) {
-            return false;
-        }
-    }
-
-    /**
-     * Drop isolated schema and all its objects.
+     * Drop isolated schema, its objects and its sandbox users.
      */
     public function dropSchema(string $schemaName): bool
     {
@@ -159,9 +175,15 @@ class SandboxService
             $pdo = DB::connection($this->connection)->getPdo();
             $safe = $this->sanitizeSchemaName($schemaName);
             $this->cleanSchema($pdo, $safe);
-            $pdo->exec("DROP SCHEMA IF EXISTS [{$safe}]");
+            $statement = $pdo->prepare('EXEC dbo.sandbox_drop ?');
+            $statement->execute([$safe]);
+            while ($statement->nextRowset()) {
+            }
+
             return true;
         } catch (Exception $e) {
+            report($e);
+
             return false;
         }
     }
@@ -188,26 +210,10 @@ class SandboxService
         return $schemas;
     }
 
-    /** Xóa một schema sandbox; schema rỗng thì xóa thẳng, không cần dọn đối tượng trước. */
+    /** Xóa một schema sandbox cùng user của nó. */
     public function removeSandboxSchema(string $schemaName, bool $hasObjects): bool
     {
-        if ($hasObjects) {
-            return $this->dropSchema($schemaName);
-        }
-        try {
-            $safe = $this->sanitizeSchemaName($schemaName);
-            DB::connection($this->connection)->getPdo()->exec("DROP SCHEMA IF EXISTS [{$safe}]");
-            return true;
-        } catch (Exception $e) {
-            return false;
-        }
-    }
-
-    /**
-     * Run DDL in specific schema.
-     */
-    public function executeDdl(string $schemaName, string $script): void
-    {
-        DB::connection($this->connection)->unprepared($script);
+        // Schema không có đối tượng vẫn có thể còn kiểu dữ liệu và luôn có user đi kèm, nên luôn xóa đầy đủ.
+        return $this->dropSchema($schemaName);
     }
 }

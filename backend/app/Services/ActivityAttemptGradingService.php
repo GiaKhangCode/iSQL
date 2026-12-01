@@ -246,11 +246,8 @@ class ActivityAttemptGradingService
                 'solutionId'  => $sol->id,
                 'source'      => $source,
                 'context'     => $activity->id,
-                'schemaName'  => $schemaName,
-                '_skipStore'  => true,
-                // Cần kết quả thật để tính điểm, kể cả khi hoạt động ẩn điểm với sinh viên.
-                '_forGrading' => true,
-            ], $user, true);
+                // revealScore: cần kết quả thật để tính điểm, kể cả khi hoạt động ẩn điểm với sinh viên.
+            ], $user, true, store: false, revealScore: true, schemaName: $schemaName);
 
             $qPassed = (int) ($run['passed'] ?? 0);
             $qTotal = max(1, (int) ($run['total'] ?? 1));
@@ -355,9 +352,6 @@ class ActivityAttemptGradingService
                     'schema'      => $stageCase['schema'],
                     'seedData'    => $stageCase['seed'],
                     'prepareOnly' => false,
-                    'schemaName'  => $schemaName,
-                    'persist'     => $caseIdx === 0,
-                    'isolated'    => $caseIdx === 0, // chấm trong schema tạm, không đụng schema sinh viên đang làm bài
                     'question'    => [
                         'id'        => $qid,
                         'answer'    => $studentScript,
@@ -366,7 +360,8 @@ class ActivityAttemptGradingService
                         'setupDml'  => $setupDml,
                         'probes'    => $probes,
                     ],
-                ]);
+                    // isolated: chấm trong schema tạm, không đụng schema sinh viên đang làm bài.
+                ], $schemaName, persist: $caseIdx === 0, isolated: $caseIdx === 0);
                 if ($caseIdx === 0) {
                     $actualRun = $caseRun;
                 }

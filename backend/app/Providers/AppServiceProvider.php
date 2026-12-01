@@ -17,6 +17,9 @@ class AppServiceProvider extends ServiceProvider
     {
         // Scoped: bộ nhớ đệm quyền sống trong một request/job, không rò sang request sau (queue worker).
         $this->app->scoped(\App\Services\Access\AccessControlService::class);
+
+        // Kết nối sandbox SQL Server luôn có thời gian chờ truy vấn và chờ khóa.
+        $this->app->bind('db.connector.sqlsrv', \App\Database\SandboxSqlServerConnector::class);
     }
 
     /**
@@ -54,5 +57,15 @@ class AppServiceProvider extends ServiceProvider
 
         RateLimiter::for('otp-send', $otpLimits(3, 60));
         RateLimiter::for('otp-check', $otpLimits(10, 200));
+
+        // Chạy SQL: giới hạn theo từng người dùng (không theo IP, để cả lớp dùng chung IP không chặn nhau).
+        foreach (['sandbox-run' => 60, 'sandbox-read' => 120, 'sandbox-author' => 200] as $name => $perMinute) {
+            RateLimiter::for($name, fn (Request $request) => Limit::perMinute($perMinute)
+                ->by((string) ($request->user()?->getAuthIdentifier() ?? $request->ip()))
+                ->response(fn () => response()->json([
+                    'message' => 'Too Many Attempts.',
+                    'detail'  => 'Bạn chạy quá nhiều lần trong một phút. Vui lòng chờ một chút rồi thử lại.',
+                ], 429)));
+        }
     }
 }

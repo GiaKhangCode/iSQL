@@ -55,7 +55,7 @@ Route::middleware(['auth:sanctum', 'active'])->prefix('database-library')->group
     });
     Route::middleware('capability:library.manage')->group(function () use ($controller) {
         Route::post('/', [$controller, 'store']);
-        Route::post('/test-run', [$controller, 'testRun']);
+        Route::post('/test-run', [$controller, 'testRun'])->middleware(['throttle:sandbox-author', 'sandbox.slot']);
         Route::put('/{id}', [$controller, 'update']);
         Route::delete('/{id}', [$controller, 'destroy']);
     });

@@ -20,6 +20,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->alias([
             'active'     => \App\Http\Middleware\EnsureActiveAccount::class,
             'capability' => \App\Http\Middleware\CapabilityMiddleware::class,
+            'sandbox.slot' => \App\Http\Middleware\LimitConcurrentSandboxRuns::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions) {

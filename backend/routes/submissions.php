@@ -14,5 +14,5 @@ Route::middleware(['auth:sanctum', 'active'])->group(function () {
     Route::get('/activity/{activityId}/students/{studentId}/problems/{problemId}', [SubmissionController::class, 'studentWork']);
     Route::get('/{id}', [SubmissionController::class, 'show']);
     Route::put('/{id}/review', [SubmissionController::class, 'review']);
-    Route::post('/{id}/inspect', [SubmissionController::class, 'inspect']);
+    Route::post('/{id}/inspect', [SubmissionController::class, 'inspect'])->middleware(['throttle:sandbox-author', 'sandbox.slot']);
 });
