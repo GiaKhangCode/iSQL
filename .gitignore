@@ -12,6 +12,7 @@
 /backend/.env
 /backend/.env.backup
 /backend/.env.production
+/docker/prod/.env
 /backend/.phpactor.json
 /backend/Homestead.json
 /backend/Homestead.yaml
