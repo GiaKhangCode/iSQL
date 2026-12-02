@@ -4,8 +4,11 @@ import { TranslatedText } from "@/shared/ui/TranslatedText";
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Bell, Check, Info, MailOpen, Star, Trash2, TriangleAlert, X } from "lucide-react";
 import { useLanguage } from "@/shared/context/LanguageContext";
-import { toastHistory, type ServerNotification } from "@/shared/ui/toastHistory";
+import { toastHistory, HISTORY_LIMIT, type NotificationPage } from "@/shared/ui/toastHistory";
 import "@/shared/ui/ToastHistoryBell.css";
+
+/** Số mục hiện thêm mỗi lần; bằng số thông báo server trả mỗi trang. */
+const PAGE_SIZE = 20;
 
 function NotificationLink({ to, className, onClick, children }: { to: string; className?: string; onClick?: () => void; children: ReactNode }) {
   const inRouter = useInRouterContext();
@@ -21,15 +24,30 @@ export function ToastHistoryBell({ userId, sharedNotifications }: { userId: stri
   const [open, setOpen] = useState(false), [ring, setRing] = useState(0);
   const [tab, setTab] = useState<"all" | "starred">("all");
 
+  const [shown, setShown] = useState(PAGE_SIZE);
+  const [cursor, setCursor] = useState<string | null>(null);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  /** Đã tải thêm trang cũ thì lần làm mới định kỳ không được đặt lại con trỏ. */
+  const loadedOlder = useRef(false);
+
+  const fetchPage = async (after?: string) => {
+    const page = await apiFetch<NotificationPage>(after ? `/api/notifications?cursor=${encodeURIComponent(after)}` : "/api/notifications");
+    if (toastHistory.currentOwner() !== userId || !Array.isArray(page?.data)) return null;
+    toastHistory.syncServer(page.data);
+    toastHistory.syncUnreadCount(page.unreadCount);
+    return page;
+  };
+
   useEffect(() => {
+    setShown(PAGE_SIZE);
+    setCursor(null);
+    loadedOlder.current = false;
     if (!userId) return;
     let active = true;
     const load = () =>
-      apiFetch<ServerNotification[]>("/api/notifications")
-        .then(data => {
-          if (active && Array.isArray(data)) {
-            toastHistory.syncServer(data);
-          }
+      fetchPage()
+        .then(page => {
+          if (active && page && !loadedOlder.current) setCursor(page.nextCursor);
         })
         .catch(() => {});
     void load();
@@ -40,8 +58,26 @@ export function ToastHistoryBell({ userId, sharedNotifications }: { userId: stri
     };
   }, [userId]);
 
-  const unread = list.filter(item => !item.read).length;
-  const visible = tab === "starred" ? list.filter(item => item.starred) : list;
+  const older = useSyncExternalStore(toastHistory.subscribe, toastHistory.olderUnread, toastHistory.olderUnread);
+  const unread = list.filter(item => !item.read).length + older;
+  const matching = tab === "starred" ? list.filter(item => item.starred) : list;
+  const visible = matching.slice(0, shown);
+  const canLoadOlder = tab === "all" && Boolean(cursor) && list.length < HISTORY_LIMIT;
+
+  async function showMore() {
+    setShown(count => count + PAGE_SIZE);
+    if (!canLoadOlder || !cursor || loadingOlder) return;
+    loadedOlder.current = true;
+    setLoadingOlder(true);
+    try {
+      const page = await fetchPage(cursor);
+      if (page) setCursor(page.nextCursor);
+    } catch (error) {
+      console.warn("[notifications] loading older items failed:", error);
+    } finally {
+      setLoadingOlder(false);
+    }
+  }
   const anchor = useRef<HTMLDivElement>(null), trigger = useRef<HTMLButtonElement>(null);
   const previous = useRef(list);
   const id = useId();
@@ -100,7 +136,7 @@ export function ToastHistoryBell({ userId, sharedNotifications }: { userId: stri
         <section id={id} className="toast-history-panel" aria-label={t("Notification history")}>
           <header>
             <h2><TranslatedText>{t("Notification history")}</TranslatedText></h2>
-            {list.length > 0 && (
+            {(list.length > 0 || older > 0) && (
               <button type="button" className="text-button" onClick={() => toastHistory.clear()}>
                 <TranslatedText>{t("Clear history")}</TranslatedText>
               </button>
@@ -191,6 +227,11 @@ export function ToastHistoryBell({ userId, sharedNotifications }: { userId: stri
                 </div>
               </article>
             ))}
+            {(matching.length > shown || canLoadOlder) && (
+              <button type="button" className="text-button toast-history-more" disabled={loadingOlder} onClick={() => void showMore()}>
+                <TranslatedText>{t("Show older notifications")}</TranslatedText>
+              </button>
+            )}
           </div>
         </section>
       )}

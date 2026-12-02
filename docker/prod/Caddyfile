@@ -1,0 +1,42 @@
+{
+	servers {
+		timeouts {
+			read_body 30s
+		}
+	}
+}
+
+# SITE_ADDRESS là tên miền (Caddy tự xin và gia hạn chứng chỉ HTTPS) hoặc ":80" để chạy HTTP khi thử.
+{$SITE_ADDRESS} {
+	encode zstd gzip
+
+	header {
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		# Trình duyệt bỏ qua header này khi truy cập bằng HTTP.
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+		-X-Powered-By
+	}
+
+	@backend path /api/* /up
+	handle @backend {
+		request_body {
+			max_size 25MB
+		}
+		root * /var/www/html/public
+		php_fastcgi php:9000
+	}
+
+	handle {
+		root * /srv
+		# Tên file trong assets/ đổi theo nội dung; index.html thì luôn phải hỏi lại.
+		@assets path /assets/*
+		header @assets Cache-Control "public, max-age=31536000, immutable"
+		@pages not path /assets/*
+		header @pages Cache-Control "no-cache"
+		try_files {path} /index.html
+		file_server
+	}
+}

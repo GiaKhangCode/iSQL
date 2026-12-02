@@ -13,6 +13,8 @@ type Props = {
   order?:ListOrder;
   dates?: ListDates;
   assignments: SearchableAssignment[];
+  /** Class options when `assignments` is only the current page; otherwise derived from `assignments`. */
+  classNames?: string[];
   search: string;
   onSearchChange: (value: string) => void;
   classFilter: string;
@@ -33,7 +35,7 @@ function Highlight({ text, query }: { text: string; query: string }) {
   return <>{text.slice(0, index)}<mark>{text.slice(index, index + value.length)}</mark>{text.slice(index + value.length)}</>;
 }
 
-export function AssignmentFilters({ order, dates, assignments, search, onSearchChange, classFilter, onClassChange, statusFilter, onStatusChange, onCreate, actionsTarget }: Props) {
+export function AssignmentFilters({ order, dates, assignments, classNames, search, onSearchChange, classFilter, onClassChange, statusFilter, onStatusChange, onCreate, actionsTarget }: Props) {
   const { t } = useLanguage("teacher");
   const uid = useId();
   const [suggesting, setSuggesting] = useState(false);
@@ -41,8 +43,8 @@ export function AssignmentFilters({ order, dates, assignments, search, onSearchC
   const [active, setActive] = useState(-1);
   const inputRef = useRef<HTMLInputElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const classes = useMemo(() => Array.from(new Set(assignments.flatMap(item => assignmentClassNames(item.classes))))
-    .filter(name => name !== "No classes").sort((a, b) => a.localeCompare(b, undefined, { numeric: true })), [assignments]);
+  const classes = useMemo(() => Array.from(new Set(classNames ?? assignments.flatMap(item => assignmentClassNames(item.classes))))
+    .filter(name => name !== "No classes").sort((a, b) => a.localeCompare(b, undefined, { numeric: true })), [assignments, classNames]);
   const suggestions = assignments.filter(item =>
     (classFilter === "All classes" || assignmentClassNames(item.classes).includes(classFilter)) &&
     (statusFilter === "All statuses" || item.status === statusFilter) && matchesAssignmentSearch(item, search),

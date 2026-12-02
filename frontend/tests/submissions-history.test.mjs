@@ -13,7 +13,7 @@ HTMLElement.prototype.scrollTo=()=>{};
 const sections=['DDL','DML','SQL','TRIGGER'].map((part,index)=>({part,status:'Accepted',questions:[{id:`q${index}`,description:`Prompt ${part}`,name:'private.sql',ratio:1,status:'Accepted',datasets:[{dataset:1,correct:true,message:'Your answer matches the reference.'}]}]}));
 const snapshot={id:'official',problemId:'P',source:'ExamSession',context:'C',contextTitle:'Test 3',appealStatus:'Graded',canAppeal:true,result:'Accepted',score:10,maxScore:10,evaluatedScore:10,submittedAt:'2026-11-01T10:00:00Z',sections,query:'-- DDL\n-- solution:q0\nCREATE TABLE T(id INT);\n\n-- DML\n-- solution:q1\nUPDATE T SET id=1;\n\n-- SQL\n-- solution:q2\nSELECT id FROM T;\n\n-- TRIGGER\n-- solution:q3\nCREATE TRIGGER trg ON T AFTER INSERT AS SELECT 1;'};
 const rows=[{...snapshot,id:'newest'},snapshot,{...snapshot,id:'draft',questionOnly:true}];
-globalThis.__historyApi={requestSubmissionAppeal:async id=>{const row=rows.find(row=>row.id===id);row.appealStatus='Awaiting regrade';row.canAppeal=false;return {status:'Awaiting regrade'};},getSubmissions:async filters=>{globalThis.__historyFilters=filters;return rows;},getProblems:async()=>[{id:'P',number:'251',title:'Sales'}]};
+globalThis.__historyApi={requestSubmissionAppeal:async id=>{const row=rows.find(row=>row.id===id);row.appealStatus='Awaiting regrade';row.canAppeal=false;return {status:'Awaiting regrade'};},getSubmissions:async filters=>{globalThis.__historyFilters=filters;const data=rows.filter(row=>!row.questionOnly).map(row=>({...row}));return {data,total:data.length,page:1,perPage:15};},getProblems:async()=>[{id:'P',number:'251',title:'Sales'}]};
 const output=await build({stdin:{contents:`export {act,createElement} from 'react';export {createRoot} from 'react-dom/client';export {MemoryRouter} from 'react-router-dom';export {SubmissionsPage} from './src/features/student/SubmissionsPage';export {SubmissionQuestions,submissionQuestionGroups} from './src/shared/components/SubmissionQuestions';`,resolveDir:process.cwd(),loader:'tsx'},bundle:true,write:false,platform:'node',format:'cjs',jsx:'automatic',loader:{'.css':'empty'},logLevel:'silent',plugins:[{name:'history-adapters',setup(b){
  const stub=(filter,contents)=>b.onLoad({filter},()=>({contents,loader:'tsx',resolveDir:process.cwd()}));
  stub(/(?:services|api)[\\/]studentApi\.ts$/,'export const studentApi=globalThis.__historyApi;');
@@ -26,7 +26,7 @@ try{
  const {act,createElement:h,createRoot,MemoryRouter,SubmissionsPage,SubmissionQuestions,submissionQuestionGroups}=createRequire(import.meta.url)(file);
  root=createRoot(document.getElementById('root'));
  await act(async()=>{root.render(h(MemoryRouter,{initialEntries:['/submissions?submission=official']},h(SubmissionsPage)));await new Promise(r=>setTimeout(r,0));});
- assert.equal(globalThis.__historyFilters.includeQuestionUpdates,undefined,'Public history requests official submissions only');
+ assert.equal(globalThis.__historyFilters.perPage,15,'The history is requested one page at a time');
  assert.equal(document.querySelectorAll('.submissions-table tbody tr').length,2,'Saved questions never appear as separate attempts');
  assert.equal(document.querySelectorAll('.submission-part-tabs button').length,4);
  assert.equal(document.querySelector('.submission-select-button').textContent.trim(),'Test 3','The first column uses the examination title');

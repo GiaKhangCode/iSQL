@@ -22,8 +22,8 @@ class ForgotPasswordRequest extends FormRequest
     public function rules(): array
     {
         return [
-        // Email phải hợp lệ và PHẢI TỒN TẠI trong bảng users
-        'email' => 'required|email|exists:users,email',
+        // Không kiểm tra email có tồn tại hay không, để không dò được tài khoản nào có thật.
+        'email' => 'required|email|max:255',
     ];
     }
 }

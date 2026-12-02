@@ -1,12 +1,13 @@
 import { ListModeSwitch } from "@/features/teacher/components/ListModeSwitch";
 import { useListOrder } from "@/shared/components/ListSortSelect";
 import { useListDateFilters } from "@/shared/components/ListDateFilters";
-import { matchesListSearch } from "@/shared/lib/listSearch";
-import { newestFirst } from "@/shared/lib/sql/listOrder";
 import { Table, TableRow } from "@/shared/ui/Table";
 import { TranslatedText } from "@/shared/ui/TranslatedText";
 import { useLanguage } from "@/shared/context/LanguageContext";
-import { useEffect, useMemo, useState, useRef } from "react";
+import { useEffect, useState, useRef } from "react";
+import { teacherService } from "@/shared/api/teacherService";
+import { useDebounced } from "@/shared/hooks/useDebounced";
+import { useServerPage } from "@/shared/hooks/useServerPage";
 import { Link, useNavigate, useSearchParams, useLocation } from "react-router-dom";
 import { ErrorState } from "@/shared/ui/ui";
 import { TeacherPageIntro } from "@/features/teacher/components/TeacherPageParts";
@@ -14,9 +15,11 @@ import { BookOpen, ListFilter } from "lucide-react";
 import { TeacherListFilters } from "@/shared/components/TeacherListFilters";
 import { TeacherListPagination } from "@/shared/components/TeacherListPagination";
 import { TeacherListLoading } from "@/shared/components/TeacherListLoading";
-import { assignmentClassNames } from "@/features/teacher/filters/AssignmentFilters";
 
-export function ResultsList({isExamSession,assignments,loading,error,onSwitchKind}:{isExamSession:boolean;assignments?:any[];loading:boolean;error:string;onSwitchKind?:()=>void}) {
+const PAGE_SIZE = 15;
+
+/** `active` is false for a tab that has not been shown, so it does not load. */
+export function ResultsList({isExamSession,onSwitchKind,active=true}:{isExamSession:boolean;onSwitchKind?:()=>void;active?:boolean}) {
   const order=useListOrder();
   const dates = useListDateFilters();
   const { t: tr } = useLanguage("teacher");
@@ -25,33 +28,31 @@ export function ResultsList({isExamSession,assignments,loading,error,onSwitchKin
   const [classFilter, setClassFilter] = useState("All classes");
   const [statusFilter, setStatusFilter] = useState("All");
   const [selectedResultId, setSelectedResultId] = useState("");
-  const [page, setPage] = useState(1);
   const [actionsTarget,setActionsTarget]=useState<HTMLDivElement|null>(null);
-  useEffect(()=>setPage(1),[dates.key,order.value]);
   const tableScrollRef = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
   const root=useLocation().pathname.startsWith("/admin/")?"/admin":useLocation().pathname.startsWith("/office/")?"/office":"/teacher";
 
-  const classOptions = useMemo(() => Array.from(new Set((assignments || []).filter(item=>(isExamSession ? Boolean(item.isExamSession || item.examinationId) : !item.isExamSession && !item.examinationId)).flatMap(item => assignmentClassNames(item.classes))))
-    .filter(name => name !== "No classes").sort((a, b) => a.localeCompare(b, undefined, { numeric: true })), [assignments,isExamSession]);
-
-  const filteredRows = useMemo(() => {
-    if (!assignments) return [];
-    return newestFirst(assignments, item=>item.createdAt).filter((item: any) => {
-      return dates.matches(item) && (isExamSession ? Boolean(item.isExamSession || item.examinationId) : !item.isExamSession && !item.examinationId) && matchesListSearch(search,item.id,item.title,item.classes) &&
-      (classFilter === "All classes" || assignmentClassNames(item.classes).includes(classFilter)) &&
-      (statusFilter === "All" || (statusFilter === "Awaiting review" ? item.awaiting > 0 : item.awaiting === 0));
-    });
-  }, [search, classFilter, statusFilter, assignments, isExamSession, dates.key]);
-
-  const filtered=order.apply(filteredRows,item=>item.id);
-  const pageCount = Math.max(1, Math.ceil(filtered.length / 15));
-  const currentPage = Math.min(page, pageCount);
-  const firstIndex = (currentPage - 1) * 15;
-  const pageResults = filtered.slice(firstIndex, firstIndex + 15);
+  const query = useDebounced(search.trim());
+  const filterKey = JSON.stringify([query, classFilter, statusFilter, dates.key, order.value]);
+  const { response, error, page: currentPage, setPage, reload } = useServerPage(
+    requested => teacherService.getAssignments({
+      scope: "results", kind: isExamSession ? "exams" : "assignments", page: requested, perPage: PAGE_SIZE, search: query,
+      className: classFilter === "All classes" ? "" : classFilter,
+      review: statusFilter === "All" ? "" : statusFilter === "Awaiting review" ? "awaiting" : "reviewed",
+      dateFrom: dates.created.from, dateTo: dates.created.to,
+      order: order.value === "ascending" ? "asc" : "desc",
+    }),
+    filterKey,
+    { enabled: active },
+  );
+  const classOptions = (response?.classOptions ?? []).filter(name => name !== "No classes");
+  const pageResults = response?.data ?? [];
+  const total = response?.total ?? 0;
+  const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const firstIndex = (currentPage - 1) * PAGE_SIZE;
   const selectedResult = pageResults.find((item: any) => item.id === selectedResultId) || pageResults[0] || null;
-  useEffect(() => { setPage(1); setSelectedResultId(""); }, [search, classFilter, statusFilter]);
-  useEffect(() => { tableScrollRef.current?.scrollTo({ top: 0 }); }, [currentPage, search, classFilter, statusFilter]);
+  useEffect(() => { tableScrollRef.current?.scrollTo({ top: 0 }); }, [currentPage, filterKey]);
 
   function chooseResult(activity: any) {
     if (selectedResult?.id === activity.id) openResultDetails(activity);
@@ -62,8 +63,8 @@ export function ResultsList({isExamSession,assignments,loading,error,onSwitchKin
     navigate(`${root}/results/activity/${encodeURIComponent(activity.id)}`);
   }
 
-  if (loading) return <section className="teacher-page teacher-results-page compact-teacher-results"><TeacherListLoading columns={6} filterColumns={3} label={tr("Loading results…")} /></section>;
-  if (error) return <div className="teacher-page"><TeacherPageIntro compact title={tr("Results")} context={tr("Results unavailable")} /><ErrorState title={tr("Could not load results")} message={tr(error)} onRetry={() => window.location.reload()} /></div>;
+  if (!response && !error) return <section className="teacher-page teacher-results-page compact-teacher-results"><TeacherListLoading columns={6} filterColumns={3} label={tr("Loading results…")} /></section>;
+  if (error) return <div className="teacher-page"><TeacherPageIntro compact title={tr("Results")} context={tr("Results unavailable")} /><ErrorState title={tr("Could not load results")} message={tr(error)} onRetry={reload} /></div>;
 
   return (
     <section className="teacher-page teacher-results-page compact-teacher-results">
@@ -71,7 +72,7 @@ export function ResultsList({isExamSession,assignments,loading,error,onSwitchKin
 
       <div className="teacher-list-detail-layout teacher-results-detail-layout teacher-filter-layout">
         <div className="teacher-list-detail-main teacher-results-table-wrap">
-          <TeacherListFilters order={order} suggestions={filtered.map(item=>({id:item.id,title:item.title,description:item.classes}))} dates={dates} actionsTarget={actionsTarget} search={search} onSearchChange={setSearch} searchLabel={tr(isExamSession?"Search exams…":"Search assignments…")}
+          <TeacherListFilters order={order} suggestions={pageResults.map(item=>({id:item.id,title:item.title,description:item.classes}))} dates={dates} actionsTarget={actionsTarget} search={search} onSearchChange={setSearch} searchLabel={tr(isExamSession?"Search exams…":"Search assignments…")}
             primaryAction={onSwitchKind && <ListModeSwitch rooms={isExamSession} labels={["Assignments","Examinations"]} nextKind={isExamSession?"assignments":"exams"} onChange={()=>onSwitchKind()}/>}
             filters={[
               { key: "class", label: tr("CLASS"), value: classFilter, defaultValue: "All classes", onChange: setClassFilter,
@@ -104,12 +105,12 @@ export function ResultsList({isExamSession,assignments,loading,error,onSwitchKin
 
                   </TableRow>
                 ))}
-                {!filtered.length && <tr><td className="teacher-empty-row" colSpan={6}><TranslatedText>{tr("No results match these filters.")}</TranslatedText></td></tr>}
+                {!pageResults.length && <tr><td className="teacher-empty-row" colSpan={6}><TranslatedText>{tr("No results match these filters.")}</TranslatedText></td></tr>}
               </tbody>
             </Table>
           </div>
           <TeacherListPagination
-            summary={<><TranslatedText>{tr("Showing")}</TranslatedText> {filtered.length ? firstIndex + 1 : 0}–{firstIndex + pageResults.length} <TranslatedText>{tr("of")}</TranslatedText> {filtered.length} <TranslatedText>{tr("items")}</TranslatedText></>}
+            summary={<><TranslatedText>{tr("Showing")}</TranslatedText> {total ? firstIndex + 1 : 0}–{firstIndex + pageResults.length} <TranslatedText>{tr("of")}</TranslatedText> {total} <TranslatedText>{tr("items")}</TranslatedText></>}
             paginationLabel={tr("Results pagination")}
             pageIndicator={<><TranslatedText>{tr("Page")}</TranslatedText> {currentPage} <TranslatedText>{tr("of")}</TranslatedText> {pageCount}</>}
             previousLabel={<TranslatedText>{tr("← Previous")}</TranslatedText>}

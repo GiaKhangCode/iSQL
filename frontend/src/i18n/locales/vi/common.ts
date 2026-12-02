@@ -26,6 +26,7 @@ export const common: Dictionary = {
   "Important notifications": "Quan trọng",
   "No important notifications yet.": "Chưa có thông báo quan trọng.",
   "Mark as read": "Đánh dấu đã đọc",
+  "Show older notifications": "Xem thông báo cũ hơn",
   "Mark important": "Đánh dấu quan trọng",
   "Remove important mark": "Bỏ đánh dấu quan trọng",
 

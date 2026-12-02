@@ -57,7 +57,7 @@ class AssignmentPermissionTest extends TestCase
 
     private function listedIds(): array
     {
-        return collect($this->getJson('/api/assignments')->assertOk()->json())->pluck('id')->all();
+        return collect($this->getJson('/api/assignments?per_page=100')->assertOk()->json('data'))->pluck('id')->all();
     }
 
     // ───────────── soạn bài tập: assignment.create ─────────────

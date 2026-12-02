@@ -94,6 +94,7 @@ class SubmissionViewService
             'id'               => (string) $sub->id,
             'problemId'        => (string) $sub->problem_id,
             'problem'          => $prob ? (string) $prob->title : 'Unknown Problem',
+            'problemNumber'    => $prob?->number,
             'topic'            => $prob ? (string) ($prob->topic ?? 'General') : 'General',
             'source'           => (string) ($sub->source ?: 'Practice'),
             'context'          => (string) ($sub->context ?: 'Practice'),
@@ -294,7 +295,7 @@ class SubmissionViewService
     protected function gradeHistoryPayload(Submission $sub): array
     {
         return SubmissionGradeLog::where('submission_id', $sub->id)->with('grader')
-            ->orderByDesc('graded_at')->get()
+            ->orderByDesc('graded_at')->orderByDesc('id')->get()
             ->map(fn (SubmissionGradeLog $row) => [
                 'kind'           => (string) $row->kind,
                 'graderId'       => $row->grader_id ? (string) $row->grader_id : null,
@@ -371,6 +372,13 @@ class SubmissionViewService
         $parts = !empty($ap->workspace_parts) ? $ap->workspace_parts : ($problem->workspace_parts ?: ['SQL']);
         $studentQuery = !empty($draft) ? json_encode($draft, JSON_UNESCAPED_UNICODE) : '';
         $status = $attempt ? ($attempt->status === 'submitted' ? 'Submitted (empty)' : 'Draft saved') : 'Not submitted';
+        if ($attempt && $attempt->status === 'submitted') {
+            $status = match ($attempt->grading_status) {
+                ActivityAttempt::GRADING_PENDING => 'Grading',
+                ActivityAttempt::GRADING_FAILED  => 'Grading failed',
+                default                          => $status,
+            };
+        }
         $reviewSections = $this->reviewService->buildDraftReviewSections(
             is_array($draft) ? $draft : [],
             $problem,

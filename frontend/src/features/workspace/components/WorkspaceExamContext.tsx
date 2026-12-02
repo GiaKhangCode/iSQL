@@ -13,7 +13,7 @@ import { toast } from "@/shared/ui/StackingToasts";
 import "@/styles/workspace-exam.css";
 
 type Scripts = { ddl: string; dml: string; query: string; trigger?: string; revision?: number };
-type Attempt = { examViolationLimit?: number; departureCount?: number; showScoresAfterSubmit?: boolean; maxSubmissions?: number | null; submissionCounts?: Record<string, number>; examMode: boolean; problemIds: string[]; status: "not_started" | "active" | "submitted" | "closed"; closesAt?: string | null; serverNow?: string; violationCount: number; drafts: Record<string, Scripts>; finishReason?: string };
+type Attempt = { examViolationLimit?: number; departureCount?: number; showScoresAfterSubmit?: boolean; maxSubmissions?: number | null; submissionCounts?: Record<string, number>; examMode: boolean; problemIds: string[]; status: "not_started" | "active" | "submitted" | "closed"; closesAt?: string | null; serverNow?: string; violationCount: number; drafts: Record<string, Scripts>; finishReason?: string; gradingStatus?: "pending" | "done" | "failed" | null };
 type Violation = "focus_lost" | "external_paste" | "leave_attempt" | "focus_returned" | "clipboard_panel";
 const violationLimit = (value?: Attempt | null) => value?.examViolationLimit ?? 2;
 const isViolation = (kind: Violation) => !["focus_returned","clipboard_panel"].includes(kind);
@@ -411,6 +411,7 @@ export function WorkspaceExamProvider({ children }: { children: ReactNode }) {
         ) : (
           <p style={{ fontSize: 13, lineHeight: 1.6, color: "var(--muted, #6b7280)", margin: "0 0 20px" }}>
             <TranslatedText>{t(attempt.finishReason === "deadline" || attempt.finishReason === "timeout" ? "Bài làm của bạn đã được hệ thống tự động lưu và nộp khi hết giờ thi." : "Toàn bộ bài làm của bạn đã được nộp thành công và lưu vết vào hệ thống.")}</TranslatedText>
+            {(attempt.gradingStatus === "pending" || attempt.gradingStatus === "failed") && <>{" "}<TranslatedText>{t(attempt.gradingStatus === "pending" ? "Your work is waiting to be graded. Results will appear later." : "Your work was saved but could not be graded yet.")}</TranslatedText></>}
           </p>
         )}
 

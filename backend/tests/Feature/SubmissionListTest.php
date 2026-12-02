@@ -34,7 +34,21 @@ class SubmissionListTest extends TestCase
 
     private function list(string $query = ''): array
     {
+        return $this->page($query)['data'];
+    }
+
+    private function page(string $query = ''): array
+    {
         return $this->getJson('/api/submissions' . $query)->assertOk()->json();
+    }
+
+    /** Dòng của bài nộp trong lịch sử theo bài toán (nơi duy nhất trả các lần lưu từng câu). */
+    private function historyRow($sub): array
+    {
+        $sub->refresh();
+        $query = http_build_query(['problem_id' => $sub->problem_id, 'context' => $sub->context]);
+
+        return $this->getJson('/api/submissions/history?' . $query)->assertOk()->json()[0];
     }
 
     private function ids(array $rows): array
@@ -79,18 +93,71 @@ class SubmissionListTest extends TestCase
         $this->assertSame($ids, $this->ids($this->list()));
     }
 
-    public function test_question_updates_are_hidden_unless_requested(): void
+    public function test_question_updates_appear_only_in_the_problem_history(): void
     {
         $problem = $this->makeProblem();
         $official = $this->makeSubmission($this->student, $problem);
         $single = $this->questionOnly($this->makeSubmission($this->student, $problem, null, ['query_text' => 'SELECT 2']));
+        $this->makeSubmission($this->student, $this->makeProblem());
 
-        $this->assertSame([$official->id], $this->ids($this->list()));
-        $this->assertSame([$official->id], $this->ids($this->list('?include_question_updates=false')));
-        foreach (['true', '1', 'on'] as $flag) {
-            $this->assertEqualsCanonicalizing([$official->id, $single->id], $this->ids($this->list("?include_question_updates={$flag}")), $flag);
+        $this->assertCount(2, $this->list());
+        $this->assertNotContains($single->id, $this->ids($this->list()));
+        $history = $this->getJson("/api/submissions/history?problem_id={$problem->id}&context=Practice&source=Practice")->assertOk()->json();
+        $this->assertEqualsCanonicalizing([$official->id, $single->id], $this->ids($history));
+        $this->getJson('/api/submissions/history')->assertStatus(422);
+    }
+
+    // ══ phân trang ═════════════════════════════════════════════════════════
+
+    public function test_pages_in_both_directions_and_finds_the_page_of_a_submission(): void
+    {
+        $problem = $this->makeProblem();
+        $base = now()->subDays(10)->startOfSecond();
+        $ids = [];
+        foreach (range(1, 5) as $i) {
+            $ids[$i] = $this->makeSubmission($this->student, $problem, null, ['submitted_at' => $base->copy()->addHours($i)])->id;
         }
-        $this->assertSame([$official->id], $this->ids($this->list('?include_question_updates=khong')));
+
+        $second = $this->page('?per_page=2&page=2');
+        $this->assertSame([$ids[3], $ids[2]], $this->ids($second['data']));
+        $this->assertSame([5, 2, 2], [$second['total'], $second['page'], $second['perPage']]);
+        $this->assertSame([$ids[1], $ids[2]], $this->ids($this->list('?per_page=2&order=asc')));
+        $this->assertSame(3, $this->page('?per_page=2&page=99')['page']);
+        $this->assertSame(3, $this->page("?per_page=2&focus={$ids[1]}")['page']);
+        $this->assertSame(1, $this->page("?per_page=2&order=asc&focus={$ids[1]}")['page']);
+        $this->assertSame(2, $this->page('?per_page=2&page=2&focus=khong-co')['page']);
+        $this->getJson('/api/submissions?order=ngang')->assertStatus(422);
+    }
+
+    public function test_date_filter_uses_vietnam_days(): void
+    {
+        $problem = $this->makeProblem();
+        // 17:00 UTC là 00:00 ngày hôm sau ở Việt Nam.
+        $before = $this->makeSubmission($this->student, $problem, null, ['submitted_at' => '2026-03-01 16:59:59']);
+        $first = $this->makeSubmission($this->student, $problem, null, ['submitted_at' => '2026-03-01 17:00:00']);
+        $last = $this->makeSubmission($this->student, $problem, null, ['submitted_at' => '2026-03-02 16:59:59']);
+        $after = $this->makeSubmission($this->student, $problem, null, ['submitted_at' => '2026-03-02 17:00:00']);
+
+        $this->assertSame([$last->id, $first->id], $this->ids($this->list('?date_from=2026-03-02&date_to=2026-03-02')));
+        $this->assertSame([$before->id], $this->ids($this->list('?date_to=2026-03-01')));
+        $this->assertSame([$after->id], $this->ids($this->list('?date_from=2026-03-03')));
+    }
+
+    public function test_summary_counts_the_displayed_results(): void
+    {
+        $problem = $this->makeProblem(['title' => 'Bài tổng quan']);
+        $hidden = $this->makeActivity($this->teacher, ['show_scores_after_submit' => false, 'examination_id' => 'HIDE-' . uniqid()]);
+        $this->makeSubmission($this->student, $problem, null, ['result' => 'Accepted']);
+        $this->makeSubmission($this->student, $problem, null, ['result' => 'Partial']);
+        $this->makeSubmission($this->student, $problem, null, ['result' => 'Pending review']);
+        $this->makeSubmission($this->student, $problem, $hidden, ['result' => 'Accepted']);
+        $this->questionOnly($this->makeSubmission($this->student, $problem, null, ['result' => 'Accepted']));
+
+        $summary = $this->getJson('/api/submissions/summary')->assertOk()->json();
+
+        $this->assertSame([4, 2, 1], [$summary['total'], $summary['decided'], $summary['accepted']]);
+        $this->assertCount(4, $summary['recent']);
+        $this->assertSame($problem->number, $summary['recent'][0]['problemNumber']);
     }
 
     // ══ bộ lọc ═════════════════════════════════════════════════════════════
@@ -270,7 +337,7 @@ class SubmissionListTest extends TestCase
         $sub = $this->makeSubmission($this->student, $problem, null, ['query_text' => 'SELECT q']);
         $this->questionOnly($sub, 'DDL', 'q9', 75);
 
-        $row = $this->list('?include_question_updates=true')[0];
+        $row = $this->historyRow($sub);
 
         $this->assertTrue($row['questionOnly']);
         $this->assertSame('DDL', $row['questionPart']);
@@ -352,7 +419,7 @@ class SubmissionListTest extends TestCase
         $sub = $this->makeSubmission($this->student, $this->makeProblem(), $activity);
         $this->questionOnly($sub, 'SQL', 'q1', 60);
 
-        $row = $this->list('?include_question_updates=true')[0];
+        $row = $this->historyRow($sub);
 
         $this->assertTrue($row['questionOnly']);
         $this->assertNull($row['questionScore']);
@@ -363,7 +430,7 @@ class SubmissionListTest extends TestCase
         $sub = $this->examSubmission([], ['evaluated_score' => 7]);
         $this->questionOnly($sub);
 
-        $row = $this->list('?include_question_updates=true')[0];
+        $row = $this->historyRow($sub);
 
         $this->assertSame('Graded', $row['appealStatus']);
         $this->assertFalse($row['canAppeal']);

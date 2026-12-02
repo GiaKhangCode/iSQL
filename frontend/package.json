@@ -7,6 +7,7 @@
     "dev": "vite",
     "start": "vite",
     "build": "tsc -b && vite build",
+    "test:ci": "node scripts/run-tests.mjs",
     "test:builder-settings": "node tests/builder-problem-settings.test.mjs",
     "test:workspace-flow": "node tests/workspace-pane-tabs.test.mjs && node tests/workspace-navigation.test.mjs && node tests/workspace-flow.test.mjs && node tests/workspace-submit-flow.test.mjs",
     "test:database-views": "node tests/database-views.test.mjs",

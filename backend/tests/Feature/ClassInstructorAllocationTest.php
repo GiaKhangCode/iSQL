@@ -264,12 +264,12 @@ class ClassInstructorAllocationTest extends TestCase
     public function test_admin_get_users_lists_account_type_and_roles_for_frontend(): void
     {
         $response = $this->withHeader('Authorization', "Bearer {$this->adminToken}")
-            ->getJson('/api/admin/users');
+            ->getJson('/api/admin/users?search=' . urlencode($this->instructor1->email));
 
         $response->assertStatus(200);
 
         // Find instructor in response
-        $users = collect($response->json());
+        $users = collect($response->json('data'));
         $instructor = $users->firstWhere('id', $this->instructor1->id);
 
         $this->assertNotNull($instructor);
@@ -283,9 +283,9 @@ class ClassInstructorAllocationTest extends TestCase
     {
         // 1. Get all students
         $response = $this->withHeader('Authorization', "Bearer {$this->adminToken}")
-            ->getJson('/api/teacher/classes/students');
+            ->getJson('/api/teacher/classes/students?search=' . urlencode($this->studentUser->email));
         $response->assertStatus(200);
-        $this->assertTrue(collect($response->json())->contains('id', $this->studentUser->id));
+        $this->assertTrue(collect($response->json('data'))->contains('id', $this->studentUser->id));
 
         // 2. Add member to class
         $addResponse = $this->withHeader('Authorization', "Bearer {$this->adminToken}")

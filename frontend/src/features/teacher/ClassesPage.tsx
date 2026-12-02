@@ -55,10 +55,10 @@ export function ClassesPage() {
     setDetailError("");
     setClassActivities([]);
     setDetailMembers([]);
-    Promise.all([teacherService.getAssignments(), teacherService.getClassMembers(selectedClassId)])
+    Promise.all([teacherService.getAssignments({ classId: selectedClassId, perPage: 100 }), teacherService.getClassMembers(selectedClassId)])
       .then(([activities, classMembers]) => {
         if (!active) return;
-        setClassActivities(activities.filter((item: any) => item.classIds?.includes(selectedClassId)));
+        setClassActivities(activities.data);
         setDetailMembers(classMembers);
       })
       .catch(() => { if (active) setDetailError("Could not load class activity or members."); });

@@ -1,0 +1,131 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Một lượt chạy mới trên cùng nhánh hủy lượt cũ.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  frontend:
+    name: Frontend (kiểu, build, test)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - name: Kiểm tra kiểu TypeScript
+        run: npx tsc --noEmit -p tsconfig.app.json
+      - name: Build
+        run: npm run build
+      - name: Test (bỏ qua các test lỗi đã biết trong tests/known-failing.txt)
+        run: npm run test:ci
+
+  backend:
+    name: Backend (migrate, seed, test)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      COMPOSE: docker compose -f docker/docker-compose.yml
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      # Cùng Dockerfile và cùng compose với máy dev, nên môi trường test giống môi trường làm việc.
+      - name: Build image PHP (có cache)
+        uses: docker/build-push-action@v6
+        with:
+          context: docker
+          file: docker/Dockerfile
+          tags: isql-php
+          load: true
+          cache-from: type=gha,scope=php-dev
+          cache-to: type=gha,scope=php-dev,mode=max
+
+      - name: Chuẩn bị cấu hình
+        run: cp backend/.env.example backend/.env
+
+      - name: Khởi động PHP, MySQL, Redis và SQL Server
+        run: $COMPOSE up -d --no-build php
+
+      - name: Cài thư viện
+        run: |
+          # Mọi lệnh trong CI chạy bằng root trong container, nên không vướng quyền ghi vào thư mục gắn từ runner.
+          $COMPOSE exec -T -e COMPOSER_ALLOW_SUPERUSER=1 php composer install --no-interaction --prefer-dist --no-progress
+          $COMPOSE exec -T php php artisan key:generate
+
+      - name: Tạo bảng và dữ liệu mẫu
+        run: $COMPOSE exec -T php php artisan migrate:fresh --seed --force
+
+      - name: Test
+        run: $COMPOSE exec -T php php artisan test
+
+      - name: Log khi lỗi
+        if: failure()
+        run: |
+          $COMPOSE ps -a
+          $COMPOSE logs --tail=80 mssql-init mssql mysql php || true
+          tail -n 80 backend/storage/logs/laravel.log || true
+
+      - name: Dừng container
+        if: always()
+        run: $COMPOSE down -v
+
+  docker-build:
+    name: Build image production
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Kiểm tra file compose production
+        run: |
+          cat > "$RUNNER_TEMP/ci.env" <<'EOF'
+          SITE_ADDRESS=:80
+          APP_URL=http://localhost
+          APP_KEY=base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+          MYSQL_PASSWORD=x
+          MYSQL_ROOT_PASSWORD=x
+          MSSQL_SA_PASSWORD=x
+          SQLSRV_APP_PASSWORD=x
+          SQLSRV_WATCHDOG_PASSWORD=x
+          EOF
+          docker compose -f docker/docker-compose.prod.yml --env-file "$RUNNER_TEMP/ci.env" config --quiet
+
+      - name: Build image ứng dụng
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/prod/Dockerfile
+          target: app
+          push: false
+          cache-from: type=gha,scope=prod-app
+          cache-to: type=gha,scope=prod-app,mode=max
+
+      - name: Build image web
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/prod/Dockerfile
+          target: web
+          push: false
+          cache-from: type=gha,scope=prod-web
+          cache-to: type=gha,scope=prod-web,mode=max

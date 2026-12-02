@@ -10,6 +10,7 @@ use App\Models\User;
 use App\Models\WorkspaceSubmissionResult;
 use App\Services\Grading\QuestionScoring;
 use App\Services\SqlServer\SandboxService;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 /**
@@ -39,7 +40,8 @@ class ActivityAttemptGradingService
         Problem $problem,
         string $source,
         array $draft,
-        array $parts
+        array $parts,
+        ?\DateTimeInterface $submittedAt = null
     ): Submission {
         $selection = $this->examinationService->studentSelectionForProblem($user, $activity, $member);
         $questionsMap = is_array($draft['questions'] ?? null) ? $draft['questions'] : [];
@@ -93,6 +95,8 @@ class ActivityAttemptGradingService
         ], JSON_UNESCAPED_UNICODE);
 
         $subId = (string) Str::uuid();
+        // Cùng một giao dịch: lượt chấm lại không được thấy bài nộp thiếu kết quả chi tiết.
+        return DB::transaction(function () use ($subId, $user, $problem, $source, $activity, $overallStatus, $score, $queryPayload, $draft, $schemaName, $sections, $submittedAt) {
         $sub = Submission::create([
             'id'            => $subId,
             'user_id'       => $user->id,
@@ -104,7 +108,8 @@ class ActivityAttemptGradingService
             'query_text'    => $queryPayload,
             'database_type' => (string) ($draft['database'] ?? 'SQL Server'),
             'schema_name'   => $schemaName,
-            'submitted_at'  => now(),
+            // Giờ sinh viên nộp, không phải giờ chấm xong.
+            'submitted_at'  => $submittedAt ?? now(),
         ]);
 
         WorkspaceSubmissionResult::updateOrCreate(
@@ -113,6 +118,7 @@ class ActivityAttemptGradingService
         );
 
         return $sub;
+        });
     }
 
     /**
@@ -246,11 +252,8 @@ class ActivityAttemptGradingService
                 'solutionId'  => $sol->id,
                 'source'      => $source,
                 'context'     => $activity->id,
-                'schemaName'  => $schemaName,
-                '_skipStore'  => true,
-                // Cần kết quả thật để tính điểm, kể cả khi hoạt động ẩn điểm với sinh viên.
-                '_forGrading' => true,
-            ], $user, true);
+                // revealScore: cần kết quả thật để tính điểm, kể cả khi hoạt động ẩn điểm với sinh viên.
+            ], $user, true, store: false, revealScore: true, schemaName: $schemaName);
 
             $qPassed = (int) ($run['passed'] ?? 0);
             $qTotal = max(1, (int) ($run['total'] ?? 1));
@@ -355,9 +358,6 @@ class ActivityAttemptGradingService
                     'schema'      => $stageCase['schema'],
                     'seedData'    => $stageCase['seed'],
                     'prepareOnly' => false,
-                    'schemaName'  => $schemaName,
-                    'persist'     => $caseIdx === 0,
-                    'isolated'    => $caseIdx === 0, // chấm trong schema tạm, không đụng schema sinh viên đang làm bài
                     'question'    => [
                         'id'        => $qid,
                         'answer'    => $studentScript,
@@ -366,7 +366,8 @@ class ActivityAttemptGradingService
                         'setupDml'  => $setupDml,
                         'probes'    => $probes,
                     ],
-                ]);
+                    // isolated: chấm trong schema tạm, không đụng schema sinh viên đang làm bài.
+                ], $schemaName, persist: $caseIdx === 0, isolated: $caseIdx === 0);
                 if ($caseIdx === 0) {
                     $actualRun = $caseRun;
                 }
@@ -378,7 +379,7 @@ class ActivityAttemptGradingService
                     }
                     break;
                 }
-                $expectedRun = $this->workspaceService->validateStage([
+                $expectedRun = $this->workspaceService->referenceStageRun([
                     'part'        => $part,
                     'schema'      => $stageCase['schema'],
                     'seedData'    => $stageCase['seed'],

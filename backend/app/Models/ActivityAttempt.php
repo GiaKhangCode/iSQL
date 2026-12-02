@@ -6,6 +6,11 @@ use Illuminate\Database\Eloquent\Model;
 
 class ActivityAttempt extends Model
 {
+    /** Trạng thái chấm của lượt đã nộp; null = chưa nộp, hoặc nộp từ trước khi chấm qua hàng đợi (đã chấm). */
+    public const GRADING_PENDING = 'pending';
+    public const GRADING_DONE = 'done';
+    public const GRADING_FAILED = 'failed';
+
     protected $table = 'activity_attempts';
     public $incrementing = false;
     protected $keyType = 'string';
@@ -20,6 +25,8 @@ class ActivityAttempt extends Model
         'started_at',
         'submitted_at',
         'finish_reason',
+        'grading_status',
+        'grading_error',
     ];
 
     protected $casts = [

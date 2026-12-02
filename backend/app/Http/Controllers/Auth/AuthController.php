@@ -141,36 +141,31 @@ class AuthController extends Controller
     public function forgotPassword(ForgotPasswordRequest $request): JsonResponse
     {
         try {
-            $otp = $this->userService->sendPasswordResetOtp($request->email);
+            $this->userService->sendPasswordResetOtp($request->email);
             return response()->json([
-                'message'   => 'Mã xác thực đã được gửi đến email của bạn.',
-                'debug_otp' => app()->isLocal() ? $otp : null,
+                'message' => 'Nếu email thuộc về một tài khoản, mã xác thực đã được gửi đến email đó.',
             ], 200);
         } catch (\Throwable $e) {
-            \Illuminate\Support\Facades\Log::error('Lỗi khi gửi email OTP: ' . $e->getMessage());
+            // Lỗi CSDL có thể chép cả câu lệnh kèm giá trị vào thông báo: che mọi dãy 6 số trước khi ghi log.
+            $reason = preg_replace('/\d{6}/', '******', $e->getMessage());
+            \Illuminate\Support\Facades\Log::error('Lỗi khi gửi email OTP: ' . get_class($e) . ': ' . $reason);
             return response()->json([
-                'detail' => 'Không thể gửi email OTP: ' . $e->getMessage() . '. Vui lòng kiểm tra cấu hình SMTP trong file .env.',
+                'detail' => 'Không thể gửi email OTP. Vui lòng thử lại sau hoặc liên hệ quản trị viên.',
             ], 500);
         }
     }
 
     public function verifyOtp(VerifyOtpRequest $request): JsonResponse
     {
-        try {
-            $this->userService->verifyOtp($request->email, $request->otp);
-            return response()->json(['message' => 'Xác thực mã OTP thành công.'], 200);
-        } catch (Exception $e) {
-            return response()->json(['detail' => $e->getMessage()], 400);
-        }
+        $this->userService->verifyOtp($request->email, $request->otp);
+
+        return response()->json(['message' => 'Xác thực mã OTP thành công.'], 200);
     }
 
     public function resetPassword(ResetPasswordRequest $request): JsonResponse
     {
-        try {
-            $this->userService->resetPassword($request->email, $request->otp, $request->password);
-            return response()->json(['message' => 'Đặt lại mật khẩu thành công. Vui lòng đăng nhập lại.'], 200);
-        } catch (Exception $e) {
-            return response()->json(['detail' => $e->getMessage()], 400);
-        }
+        $this->userService->resetPassword($request->email, $request->otp, $request->password);
+
+        return response()->json(['message' => 'Đặt lại mật khẩu thành công. Vui lòng đăng nhập lại.'], 200);
     }
 }

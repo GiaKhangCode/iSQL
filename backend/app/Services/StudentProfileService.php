@@ -94,11 +94,14 @@ class StudentProfileService
                 ? $att->submitted_at->toISOString()
                 : ($latestSubAt ? $latestSubAt->toISOString() : null);
 
+            // Chưa chấm xong thì chưa có điểm để hiện.
+            $ungraded = $att && in_array($att->grading_status, [ActivityAttempt::GRADING_PENDING, ActivityAttempt::GRADING_FAILED], true);
+
             $status = 'not_submitted';
             if ($att && $att->status === 'active' && $submittedProblems === 0) {
                 $status = 'in_progress';
             } elseif ($submittedProblems > 0 || ($att && $att->status === 'submitted')) {
-                $status = $act->show_scores_after_submit ? 'graded' : 'unpublished';
+                $status = $act->show_scores_after_submit && !$ungraded ? 'graded' : 'unpublished';
             }
 
             $history[] = [
@@ -112,7 +115,7 @@ class StudentProfileService
                 'submittedAt'       => $submittedAtIso,
                 'finishReason'      => $att ? $att->finish_reason : null,
                 'status'            => $status,
-                'score'             => $act->show_scores_after_submit ? round($earned, 2) : null,
+                'score'             => $act->show_scores_after_submit && !$ungraded ? round($earned, 2) : null,
                 'maxScore'          => $maxScore,
                 'scorePublished'    => (bool) $act->show_scores_after_submit,
                 'submittedProblems' => $submittedProblems,

@@ -27,12 +27,52 @@ class SubmissionController extends Controller
 
     public function index(Request $request): JsonResponse
     {
-        return response()->json($this->queries->listForStudent($request->user(), [
-            'includeQuestionUpdates' => filter_var($request->query('include_question_updates', false), FILTER_VALIDATE_BOOLEAN),
-            'result'                 => (string) $request->query('result', ''),
-            'source'                 => (string) $request->query('source', ''),
-            'search'                 => (string) $request->query('search', ''),
+        $filters = $request->validate([
+            'page'      => ['nullable', 'integer', 'min:1'],
+            'per_page'  => ['nullable', 'integer', 'min:1'],
+            'order'     => ['nullable', 'in:asc,desc'],
+            'source'    => ['nullable', 'string'],
+            'result'    => ['nullable', 'string'],
+            'search'    => ['nullable', 'string', 'max:255'],
+            'context'   => ['nullable', 'string'],
+            'date_from' => ['nullable', 'date_format:Y-m-d'],
+            'date_to'   => ['nullable', 'date_format:Y-m-d'],
+            'focus'     => ['nullable', 'string'],
+        ]);
+
+        return response()->json($this->queries->paginateForStudent($request->user(), [
+            'page'     => $filters['page'] ?? null,
+            'perPage'  => $filters['per_page'] ?? null,
+            'order'    => $filters['order'] ?? null,
+            'source'   => $filters['source'] ?? null,
+            'result'   => $filters['result'] ?? null,
+            'search'   => $filters['search'] ?? null,
+            'context'  => $filters['context'] ?? null,
+            'dateFrom' => $filters['date_from'] ?? null,
+            'dateTo'   => $filters['date_to'] ?? null,
+            'focus'    => $filters['focus'] ?? null,
         ]));
+    }
+
+    public function history(Request $request): JsonResponse
+    {
+        $input = $request->validate([
+            'problem_id' => ['required', 'string'],
+            'context'    => ['required', 'string'],
+            'source'     => ['nullable', 'string'],
+        ]);
+
+        return response()->json($this->queries->historyForProblem(
+            $request->user(),
+            $input['problem_id'],
+            $input['context'],
+            (string) ($input['source'] ?? '')
+        ));
+    }
+
+    public function summary(Request $request): JsonResponse
+    {
+        return response()->json($this->queries->summaryForStudent($request->user()));
     }
 
     public function show(Request $request, string $id): JsonResponse

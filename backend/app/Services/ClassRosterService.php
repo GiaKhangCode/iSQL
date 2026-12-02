@@ -5,6 +5,8 @@ namespace App\Services;
 use App\Models\ClassModel;
 use App\Models\User;
 use App\Services\Access\AccessControlService;
+use App\Services\Concerns\PaginatesByTime;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Collection;
 use Illuminate\Validation\ValidationException;
@@ -25,6 +27,8 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
  */
 class ClassRosterService
 {
+    use PaginatesByTime;
+
     public function __construct(
         private readonly ClassService $classService,
         private readonly UserService $userService,
@@ -58,17 +62,48 @@ class ClassRosterService
 
     // ───────────────────────── đọc ─────────────────────────
 
-    /** Danh sách sinh viên Active để chọn thêm vào lớp. */
-    public function allActiveStudents(User $user): array
+    /**
+     * Một trang sinh viên Active để chọn thêm vào lớp, sắp theo tên.
+     *
+     * $filters: page, perPage, search (mọi từ phải khớp mã, tên hoặc email),
+     * excludeClassId (bỏ sinh viên đã ở trong lớp đó).
+     *
+     * `availableTotal` là số sinh viên chọn được trước khi tìm kiếm.
+     *
+     * @return array{data: array<int, array<string, mixed>>, total: int, page: int, perPage: int, availableTotal: int}
+     */
+    public function paginateActiveStudents(User $user, array $filters = []): array
     {
         $this->assertCanManageClasses($user);
 
-        return User::where('account_type', User::ACCOUNT_STUDENT)
-            ->where('status', 'Active')
-            ->orderBy('name')
-            ->get()
-            ->map(fn (User $s) => $this->memberPayload($s, 'student', $s->created_at?->toIso8601String()))
-            ->all();
+        $query = User::where('account_type', User::ACCOUNT_STUDENT)->where('status', 'Active');
+        if ($classId = $filters['excludeClassId'] ?? null) {
+            $query->whereDoesntHave('enrolledClasses', fn (Builder $q) => $q->where('classes.id', $classId));
+        }
+        $availableTotal = (clone $query)->count();
+
+        $terms = preg_split('/\s+/u', trim((string) ($filters['search'] ?? '')), -1, PREG_SPLIT_NO_EMPTY);
+        foreach ($terms as $term) {
+            $query->where(function (Builder $q) use ($term) {
+                foreach (['id', 'name', 'email'] as $column) {
+                    $this->orWhereContains($q, $column, $term);
+                }
+            });
+        }
+
+        $perPage = max(1, min(100, (int) ($filters['perPage'] ?? 15)));
+        $total = (clone $query)->count();
+        $page = min(max(1, (int) ($filters['page'] ?? 1)), max(1, (int) ceil($total / $perPage)));
+
+        return [
+            'data' => $query->orderBy('name')->orderBy('id')->forPage($page, $perPage)->get()
+                ->map(fn (User $s) => $this->memberPayload($s, 'student', $s->created_at?->toIso8601String()))
+                ->all(),
+            'total'          => $total,
+            'page'           => $page,
+            'perPage'        => $perPage,
+            'availableTotal' => $availableTotal,
+        ];
     }
 
     /** Bản ghi người dùng thô của sinh viên trong lớp (route /students). */

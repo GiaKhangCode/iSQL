@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Mail\ResetPasswordOtpMail;
 use App\Models\User;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
@@ -160,10 +161,16 @@ class AuthTest extends TestCase
         ]);
         $forgotResponse->assertStatus(200);
 
-        // Fetch generated OTP from database
+        // Mã chỉ có trong thư gửi đi; CSDL lưu dạng băm.
+        $otp = null;
+        Mail::assertSent(ResetPasswordOtpMail::class, function (ResetPasswordOtpMail $mail) use (&$otp, $email) {
+            $otp = $mail->otp;
+
+            return $mail->hasTo($email);
+        });
         $tokenRecord = DB::table('password_reset_tokens')->where('email', $email)->first();
         $this->assertNotNull($tokenRecord);
-        $otp = $tokenRecord->token;
+        $this->assertTrue(Hash::check($otp, $tokenRecord->token));
 
         // 2. Verify OTP
         $verifyResponse = $this->postJson('/api/auth/verify-otp', [

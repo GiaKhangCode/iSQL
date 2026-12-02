@@ -18,9 +18,16 @@ class NotificationController extends Controller
 
     public function index(Request $request): JsonResponse
     {
-        return response()->json(
-            $this->notificationService->listForUser($request->user()->id)
-        );
+        $input = $request->validate([
+            'limit'  => ['nullable', 'integer', 'min:1'],
+            'cursor' => ['nullable', 'string'],
+        ]);
+
+        return response()->json($this->notificationService->listForUser(
+            $request->user()->id,
+            isset($input['limit']) ? (int) $input['limit'] : null,
+            $input['cursor'] ?? null,
+        ));
     }
 
     public function unreadCount(Request $request): JsonResponse

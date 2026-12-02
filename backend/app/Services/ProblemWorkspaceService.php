@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Exceptions\ReferenceSolutionException;
 use App\Models\Assignment;
 use App\Models\AssignmentProblem;
 use App\Models\Problem;
@@ -14,7 +15,10 @@ use App\Models\User;
 use App\Services\Access\StaffAccess;
 use App\Models\WorkspaceSubmissionResult;
 use App\Services\Grading\QuestionScoring;
+use App\Services\SqlServer\SandboxLock;
+use App\Services\SqlServer\SandboxFailure;
 use App\Services\SqlServer\QueryRewriter;
+use App\Services\SqlServer\SandboxExecutor;
 use App\Services\SqlServer\SandboxService;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -22,35 +26,11 @@ use Illuminate\Support\Str;
 
 class ProblemWorkspaceService
 {
-    /**
-     * Ensure sql_practice database exists in Microsoft SQL Server.
-     */
-    public function ensureSqlServerDatabase(): void
+    protected function executor(): SandboxExecutor
     {
-        $dbName = config('database.connections.sqlsrv.database', 'sql_practice');
-        try {
-            DB::connection('sqlsrv')->getPdo();
-        } catch (\Throwable $e) {
-            $msg = $e->getMessage();
-            if (str_contains($msg, 'Cannot open database') || str_contains($msg, '4060')) {
-                $config = config('database.connections.sqlsrv');
-                $host = $config['host'] . ($config['port'] ? ",{$config['port']}" : '');
-                $trustCert = ($config['trust_server_certificate'] ?? 'true') ? ';TrustServerCertificate=true' : '';
-                $dsn = "sqlsrv:Server={$host};Database=master;LoginTimeout=5{$trustCert}";
-                $pdo = new \PDO($dsn, $config['username'], $config['password'], [
-                    \PDO::ATTR_ERRMODE => \PDO::ERRMODE_EXCEPTION,
-                ]);
-                $pdo->exec("IF NOT EXISTS (SELECT * FROM sys.databases WHERE name = '{$dbName}') CREATE DATABASE [{$dbName}];");
-                DB::purge('sqlsrv');
-            } else {
-                throw $e;
-            }
-        }
+        return app(SandboxExecutor::class);
     }
 
-    /**
-     * Clean all user objects in dbo schema inside an active transaction.
-     */
     protected function sandbox(): SandboxService
     {
         return app(SandboxService::class);
@@ -62,279 +42,9 @@ class ProblemWorkspaceService
     }
 
     /**
-     * Drop all triggers, foreign keys, views/routines, and tables in the target schema.
+     * Read executed schema metadata from a sandbox schema.
      */
-    protected function cleanDboSchema(\PDO $pdo, string $schema = 'dbo'): void
-    {
-        $this->sandbox()->cleanSchema($pdo, $schema);
-    }
-
-    /**
-     * Split and execute SQL Server script batches separated by GO.
-     */
-    public function executeSqlBatches(\PDO $pdo, string $script): void
-    {
-        if (trim($script) === '') {
-            return;
-        }
-
-        // Strip USE statements at line starts
-        $script = preg_replace('/^\s*USE\s+[^;\n]+;?/mi', '', $script);
-
-        foreach ($this->splitSqlBatches($script) as $batch) {
-            $batch = trim($batch);
-            if ($batch !== '') {
-                $pdo->exec($batch);
-            }
-        }
-    }
-
-    /**
-     * Như executeSqlBatches nhưng ghi lại số dòng của từng câu lệnh, để workspace hiện "(n rows affected)" như SSMS.
-     *
-     * Số dòng được ghi vào $rowCounts theo thứ tự chạy, kể cả khi một câu sau đó lỗi (ngoại lệ vẫn được ném ra như cũ).
-     * Với pdo_sqlsrv, mỗi câu INSERT/UPDATE/DELETE/MERGE/SELECT là một rowset riêng; câu PRINT cho -1 (bỏ qua).
-     * Batch chỉ có DDL (CREATE/ALTER/DROP) cũng trả về đúng một rowset 0, giống UPDATE không trúng dòng nào, nên số 0
-     * chỉ được ghi khi batch có lệnh DML (không tính ON DELETE/ON UPDATE của khóa ngoại).
-     *
-     * @param  list<int>  $rowCounts
-     */
-    public function executeSqlBatchesCountingRows(\PDO $pdo, string $script, array &$rowCounts): void
-    {
-        if (trim($script) === '') {
-            return;
-        }
-
-        $script = preg_replace('/^\s*USE\s+[^;\n]+;?/mi', '', $script);
-
-        foreach ($this->splitSqlBatches($script) as $batch) {
-            $batch = trim($batch);
-            if ($batch === '') {
-                continue;
-            }
-            $code = preg_replace(["/'(?:[^']|'')*'/", '/--[^\n]*/', '/\/\*.*?\*\//s'], ' ', $batch);
-            $hasDml = (bool) preg_match('/(?<!\bON\s)\b(INSERT|UPDATE|DELETE|MERGE|SELECT)\b/i', $code);
-
-            $stmt = $pdo->query($batch);
-            do {
-                if ($stmt->columnCount() > 0) {
-                    $rowCounts[] = count($stmt->fetchAll(\PDO::FETCH_NUM));
-                    continue;
-                }
-                $count = $stmt->rowCount();
-                if ($count > 0 || ($count === 0 && $hasDml)) {
-                    $rowCounts[] = $count;
-                }
-            } while ($stmt->nextRowset());
-        }
-    }
-
-    /**
-     * Split SQL Server batches on standalone GO lines outside string literals and comments.
-     */
-    private function splitSqlBatches(string $script): array
-    {
-        $lines = preg_split('/\r\n|\n|\r/', $script);
-        $batches = [];
-        $current = [];
-        $inString = false;
-        $inBlockComment = false;
-
-        foreach ($lines as $line) {
-            if (!$inString && !$inBlockComment && preg_match('/^[ \t]*GO[ \t]*(?:--.*)?$/i', $line)) {
-                $batches[] = implode("\n", $current);
-                $current = [];
-                continue;
-            }
-
-            $current[] = $line;
-            $len = strlen($line);
-            $inLineComment = false;
-            for ($i = 0; $i < $len; $i++) {
-                $ch = $line[$i];
-                $next = $i + 1 < $len ? $line[$i + 1] : '';
-
-                if ($inLineComment) {
-                    break;
-                }
-                if ($inBlockComment) {
-                    if ($ch === '*' && $next === '/') {
-                        $inBlockComment = false;
-                        $i++;
-                    }
-                    continue;
-                }
-                if ($inString) {
-                    if ($ch === "'" && $next === "'") {
-                        $i++;
-                        continue;
-                    }
-                    if ($ch === "'") {
-                        $inString = false;
-                    }
-                    continue;
-                }
-
-                if ($ch === '-' && $next === '-') {
-                    $inLineComment = true;
-                    break;
-                }
-                if ($ch === '/' && $next === '*') {
-                    $inBlockComment = true;
-                    $i++;
-                    continue;
-                }
-                if ($ch === "'") {
-                    $inString = true;
-                }
-            }
-        }
-
-        if (!empty($current)) {
-            $batches[] = implode("\n", $current);
-        }
-
-        return $batches;
-    }
-
-    /**
-     * Strip SQL comments outside string literals.
-     */
-    private function stripSqlComments(string $sql): string
-    {
-        $out = '';
-        $len = strlen($sql);
-        $inString = false;
-        $inLineComment = false;
-        $inBlockComment = false;
-
-        for ($i = 0; $i < $len; $i++) {
-            $ch = $sql[$i];
-            $next = $i + 1 < $len ? $sql[$i + 1] : '';
-
-            if ($inLineComment) {
-                if ($ch === "\n" || $ch === "\r") {
-                    $inLineComment = false;
-                    $out .= $ch;
-                }
-                continue;
-            }
-            if ($inBlockComment) {
-                if ($ch === '*' && $next === '/') {
-                    $inBlockComment = false;
-                    $i++;
-                    $out .= ' ';
-                }
-                continue;
-            }
-            if ($inString) {
-                $out .= $ch;
-                if ($ch === "'" && $next === "'") {
-                    $out .= $next;
-                    $i++;
-                    continue;
-                }
-                if ($ch === "'") {
-                    $inString = false;
-                }
-                continue;
-            }
-
-            if ($ch === '-' && $next === '-') {
-                $inLineComment = true;
-                $i++;
-                continue;
-            }
-            if ($ch === '/' && $next === '*') {
-                $inBlockComment = true;
-                $i++;
-                continue;
-            }
-            if ($ch === "'") {
-                $inString = true;
-            }
-            $out .= $ch;
-        }
-
-        return $out;
-    }
-
-    /**
-     * Clean and prepare reference query for SQL Server execution.
-     */
-    public function prepareQuery(string $query): string
-    {
-        $query = preg_replace('/^\s*USE\s+[^;\n]+;?/mi', '', $query);
-        $query = preg_replace('/^\s*GO\s*$/mi', '', $query);
-        return trim(rtrim(trim($query), ';'));
-    }
-
-    /**
-     * Execute a SELECT query on PDO and return a DataTable structure with executionTimeMs.
-     */
-    public function executeSelectQuery(\PDO $pdo, string $query, int $rowLimit = 1000, bool $strictRowLimit = false): array
-    {
-        $cleanQuery = $this->prepareQuery($query);
-        if ($cleanQuery === '') {
-            throw new \RuntimeException('Each SQL solution must be a SELECT query.');
-        }
-
-        // Strip comments safely and allow leading SET <option> / DECLARE @var statements before SELECT/WITH
-        $strippedComments = $this->stripSqlComments($cleanQuery);
-        $remaining = ltrim($strippedComments);
-        $leadingStmtPattern = '/^(?:SET\s+(?:DATEFORMAT|NOCOUNT|ANSI_NULLS|QUOTED_IDENTIFIER|ARITHABORT|NUMERIC_ROUNDABORT|CONCAT_NULL_YIELDS_NULL|LANGUAGE|LOCK_TIMEOUT|TEXTSIZE)\b[^;]*;|DECLARE\s+@[A-Za-z0-9_]+\b[^;]*;)\s*/i';
-        while (preg_match($leadingStmtPattern, $remaining, $m)) {
-            $remaining = ltrim(substr($remaining, strlen($m[0])));
-        }
-        if (!preg_match('/^\s*(SELECT|WITH)\b/i', $remaining)
-            || preg_match('/;\s*(?:INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|TRUNCATE|EXEC|EXECUTE|MERGE|GRANT|REVOKE)\b/i', $remaining)) {
-            throw new \RuntimeException('Each SQL solution must be a SELECT query.');
-        }
-
-        $start = microtime(true);
-        $stmt = $pdo->query($cleanQuery);
-        $columns = [];
-        $rows = [];
-
-        if ($stmt) {
-            do {
-                $colCount = $stmt->columnCount();
-                if ($colCount > 0) {
-                    $columns = [];
-                    $rows = [];
-                    for ($i = 0; $i < $colCount; $i++) {
-                        $meta = $stmt->getColumnMeta($i);
-                        $colName = trim((string) ($meta['name'] ?? ''));
-                        $columns[] = $colName !== '' ? $colName : ('col_' . ($i + 1));
-                    }
-                    $count = 0;
-                    while ($row = $stmt->fetch(\PDO::FETCH_NUM)) {
-                        $count++;
-                        if ($strictRowLimit && $count > $rowLimit) {
-                            throw new \RuntimeException("Query result has more than {$rowLimit} rows; it is too large to compare.");
-                        }
-                        if ($count <= $rowLimit) {
-                            $rows[] = array_map(fn ($v) => is_numeric($v) && !is_string($v) ? $v : $v, $row);
-                        }
-                    }
-                }
-            } while ($stmt->nextRowset());
-        }
-
-        $elapsedMs = round((microtime(true) - $start) * 1000, 3);
-
-        return [
-            'name'            => 'Result',
-            'columns'         => $columns,
-            'rows'            => $rows,
-            'executionTimeMs' => max($elapsedMs, 0.1),
-        ];
-    }
-
-    /**
-     * Read executed schema metadata from dbo.
-     */
-    public function readWorkspaceSchema(\PDO $pdo, string $schema = 'dbo'): array
+    public function readWorkspaceSchema(\PDO $pdo, string $schema): array
     {
         $safeSchema = $this->sandbox()->sanitizeSchemaName($schema);
         $quotedSchema = $pdo->quote($safeSchema);
@@ -498,9 +208,9 @@ class ProblemWorkspaceService
     }
 
     /**
-     * Read table rows from dbo for each table in schemaTables.
+     * Read table rows of a sandbox schema for each table in schemaTables.
      */
-    public function readWorkspaceTables(\PDO $pdo, array $schemaTables, int $rowLimit = 100, bool $strict = false, string $schema = 'dbo'): array
+    public function readWorkspaceTables(\PDO $pdo, array $schemaTables, int $rowLimit, bool $strict, string $schema): array
     {
         $safeSchema = $this->sandbox()->sanitizeSchemaName($schema);
         $tables = [];
@@ -518,7 +228,9 @@ class ProblemWorkspaceService
                     $colName = trim((string) ($meta['name'] ?? ''));
                     $columns[] = $colName !== '' ? $colName : ('col_' . ($i + 1));
                 }
+                $bytes = 0;
                 while ($row = $stmt->fetch(\PDO::FETCH_NUM)) {
+                    $this->executor()->consumeResultBudget($pdo, $row, $bytes);
                     $rows[] = $row;
                 }
             }
@@ -704,46 +416,47 @@ class ProblemWorkspaceService
         }
 
         try {
-            $this->ensureSqlServerDatabase();
-            /** @var \PDO $pdo */
-            $pdo = DB::connection('sqlsrv')->getPdo();
-            $pdo->beginTransaction();
+            return $this->executor()->withScratch(function (\PDO $pdo, string $schema) use ($schemaSql, $seedData, $setupSql, $prepareOnly, $referenceSolution) {
+                $known = $this->rewriter()->extractTableNames("{$schemaSql}\n{$setupSql}");
+                $rewrite = fn (string $sql) => $this->rewriter()->rewrite($sql, $schema, $known);
 
-            try {
-                $this->cleanDboSchema($pdo);
-                $this->executeSqlBatches($pdo, $schemaSql);
-                $this->executeSqlBatches($pdo, $seedData);
-                if (trim($setupSql) !== '') {
-                    $this->executeSqlBatches($pdo, $setupSql);
-                }
+                $pdo->beginTransaction();
+                try {
+                    $this->executor()->executeSqlBatches($pdo, $rewrite($schemaSql));
+                    $this->executor()->executeSqlBatches($pdo, $rewrite($seedData));
+                    $this->executor()->executeSqlBatches($pdo, $rewrite($setupSql));
+                    $known = array_values(array_unique(array_merge($known, $this->sandbox()->listTables($pdo, $schema))));
 
-                if ($prepareOnly) {
-                    [$schemaTables] = $this->readWorkspaceSchema($pdo);
-                    $tables = $this->readWorkspaceTables($pdo, $schemaTables, 100);
+                    if ($prepareOnly) {
+                        [$schemaTables] = $this->readWorkspaceSchema($pdo, $schema);
+                        $tables = $this->readWorkspaceTables($pdo, $schemaTables, 100, false, $schema);
+
+                        return [
+                            'status'          => 'Success',
+                            'message'         => 'SQL executed successfully.',
+                            'table'           => null,
+                            'tables'          => $tables,
+                            'schemaTables'    => $schemaTables,
+                            'executionTimeMs' => 1.0,
+                        ];
+                    }
+
+                    $tableResult = $this->executor()->executeSelectQuery($pdo, $this->rewriter()->rewrite($referenceSolution, $schema, $known), 10000, true);
+
                     return [
                         'status'          => 'Success',
-                        'message'         => 'SQL executed successfully.',
-                        'table'           => null,
-                        'tables'          => $tables,
-                        'schemaTables'    => $schemaTables,
-                        'executionTimeMs' => 1.0,
+                        'message'         => 'Validated successfully.',
+                        'table'           => $tableResult,
+                        'executionTimeMs' => $tableResult['executionTimeMs'],
                     ];
+                } finally {
+                    if ($pdo->inTransaction()) {
+                        $pdo->rollBack();
+                    }
                 }
-
-                $tableResult = $this->executeSelectQuery($pdo, $referenceSolution, 10000, true);
-
-                return [
-                    'status'          => 'Success',
-                    'message'         => 'Validated successfully.',
-                    'table'           => $tableResult,
-                    'executionTimeMs' => $tableResult['executionTimeMs'],
-                ];
-            } finally {
-                if ($pdo->inTransaction()) {
-                    $pdo->rollBack();
-                }
-            }
+            });
         } catch (\Throwable $e) {
+            SandboxFailure::rethrow($e);
             return [
                 'status'  => 'Error',
                 'message' => $e->getMessage(),
@@ -751,10 +464,65 @@ class ProblemWorkspaceService
         }
     }
 
+    /** Tăng khi đổi cách chạy, đọc kết quả hoặc so sánh, để bản lưu cũ không còn được dùng. */
+    private const REFERENCE_CACHE_VERSION = 1;
+    /** Hàm cho kết quả đổi theo thời điểm chạy: script có chúng thì không lưu kết quả đáp án. */
+    private const VOLATILE_SQL = '/\b(GETDATE|GETUTCDATE|SYSDATETIME|SYSUTCDATETIME|SYSDATETIMEOFFSET|CURRENT_TIMESTAMP|CURRENT_DATE|NEWID|NEWSEQUENTIALID|RAND|CRYPT_GEN_RANDOM)\b/i';
+
+    /**
+     * Kết quả đáp án của một câu DDL/DML/TRIGGER để so với bài làm; mọi đường chấm đều đi qua đây. Đáp án cho cùng một
+     * kết quả với mọi sinh viên nên được tính một lần rồi lưu, khóa là toàn bộ đầu vào của lượt chạy (sửa câu hỏi thì
+     * khóa đổi theo). Chỉ lưu lượt chạy thành công.
+     *
+     * @param  array<string, mixed>  $data  tham số của {@see validateStage()}, `question.answer` là đáp án
+     *
+     * @throws ReferenceSolutionException đáp án hoặc dữ liệu dựng câu hỏi không chạy được
+     */
+    public function referenceStageRun(array $data): array
+    {
+        $question = is_array($data['question'] ?? null) ? $data['question'] : [];
+        $inputs = [
+            strtoupper((string) ($data['part'] ?? '')),
+            (string) ($data['schema'] ?? ''),
+            (string) ($data['seedData'] ?? ''),
+            (string) ($question['startFrom'] ?? ''),
+            (string) ($question['setupDdl'] ?? ''),
+            (string) ($question['setupDml'] ?? ''),
+            (string) ($question['answer'] ?? ''),
+            array_values((array) ($question['probes'] ?? [])),
+        ];
+        $encoded = json_encode($inputs, JSON_INVALID_UTF8_SUBSTITUTE);
+        $key = preg_match(self::VOLATILE_SQL, $encoded)
+            ? null
+            : 'stage-expected:' . self::REFERENCE_CACHE_VERSION . ':' . hash('sha256', $encoded);
+
+        if ($key !== null && is_array($cached = Cache::get($key))) {
+            return $cached;
+        }
+
+        $run = $this->validateStage($data);
+
+        $failure = ($run['status'] ?? '') === 'Error' ? (string) ($run['message'] ?? 'Error') : null;
+        foreach ($run['scenarios'] ?? [] as $scenario) {
+            if ($failure === null && empty($scenario['ok'])) {
+                $failure = (string) ($scenario['message'] ?? 'Scenario failed.');
+            }
+        }
+        if ($failure !== null) {
+            throw new ReferenceSolutionException($inputs[0] . ' ' . ($question['id'] ?? '') . ': ' . $failure);
+        }
+
+        if ($key !== null) {
+            Cache::put($key, $run, now()->addDay());
+        }
+
+        return $run;
+    }
+
     /**
      * Validate a DDL, DML, or TRIGGER stage question (POST /api/problems/validate-stage).
      */
-    public function validateStage(array $data): array
+    public function validateStage(array $data, ?string $schemaName = null, bool $persist = false, bool $isolated = false): array
     {
         $part = strtoupper((string) ($data['part'] ?? 'DDL'));
         $schemaSql = (string) ($data['schema'] ?? $data['schema_sql'] ?? '');
@@ -775,26 +543,24 @@ class ProblemWorkspaceService
             ];
         }
 
-        $schema = !empty($data['schemaName']) ? $this->sandbox()->sanitizeSchemaName((string) $data['schemaName']) : 'dbo';
-        $persist = !empty($data['persist']) && $schema !== 'dbo';
-
-        // Chạy "cô lập" (DML, Trigger, xem trước CSDL xuất phát, chấm điểm): dựng lại từ đầu trong một schema tạm
-        // riêng (`<schema>_x`) rồi dọn, không bao giờ đụng vào schema sinh viên đang làm bài.
-        // DDL chạy thường trong workspace (persist, không isolated) là "cộng dồn": chỉ dựng trạng thái xuất phát khi
-        // schema còn trống, các lần sau chạy tiếp script trên những gì đang có.
-        // Chỉ DDL làm việc trên schema của sinh viên. DML và Trigger luôn chạy trên bản sao tạm của CSDL tham chiếu
-        // (trạng thái xuất phát do giảng viên đặt) rồi xóa ngay.
-        $isolated = ($prepareOnly || !empty($data['isolated']) || $part !== 'DDL') && $schema !== 'dbo';
-        if ($isolated) {
-            $schema = $this->sandbox()->sanitizeSchemaName($schema . '_x');
-            $persist = true;
-        }
-        $cumulative = $persist && !$isolated;
+        // Chỉ câu DDL chạy thường trong workspace (có schema, persist, không isolated) làm việc trên schema của sinh
+        // viên, theo kiểu "cộng dồn": chỉ dựng trạng thái xuất phát khi schema còn trống, các lần sau chạy tiếp script
+        // trên những gì đang có. Mọi trường hợp khác (DML, Trigger, xem trước, chấm điểm, soạn bài) dựng lại từ đầu
+        // trên một schema tạm và không đụng schema của sinh viên.
+        $cumulative = $schemaName !== null && $persist && !$isolated && !$prepareOnly && $part === 'DDL';
+        // Không có schema sinh viên thì cả lượt chạy nằm trong một giao dịch rồi hủy.
+        $useTransaction = $schemaName === null;
+        $onSandbox = fn (\Closure $work) => $cumulative
+            ? $this->executor()->withSchema($schemaName, fn (\PDO $pdo) => $work($pdo, $this->sandbox()->sanitizeSchemaName($schemaName)))
+            : $this->executor()->withScratch($work);
 
         if ($part === 'TRIGGER') {
-            $result = $this->runTriggerSingle($schemaSql, $seedData, $startFrom, $setupDdl, $setupDml, $prepareOnly ? '' : $answer, '', false, $schema, $persist, $cumulative);
-            if ($isolated) {
-                $this->dropScratchContents($schema);
+            try {
+                $result = $onSandbox(fn (\PDO $pdo, string $schema) => $this->runTriggerOn($pdo, $schema, !$useTransaction,
+                    $schemaSql, $seedData, $startFrom, $setupDdl, $setupDml, $prepareOnly ? '' : $answer, '', false, false));
+            } catch (\Throwable $e) {
+                SandboxFailure::rethrow($e);
+                return ['status' => 'Error', 'part' => 'TRIGGER', 'message' => $e->getMessage(), 'executionTimeMs' => 0.0];
             }
             if (($result['status'] ?? '') === 'Error') {
                 return $result;
@@ -805,45 +571,37 @@ class ProblemWorkspaceService
             return $result;
         }
 
+        $rowCounts = [];
         try {
-            $this->ensureSqlServerDatabase();
-            /** @var \PDO $pdo */
-            $pdo = DB::connection('sqlsrv')->getPdo();
-
-            if ($persist) {
-                $this->sandbox()->ensureSchema($pdo, $schema);
-            } else {
+            return $onSandbox(function (\PDO $pdo, string $schema) use ($part, $schemaSql, $seedData, $startFrom, $setupDdl, $setupDml, $answer, $prepareOnly, $cumulative, $useTransaction, &$rowCounts) {
+            $rowCounts = [];
+            if ($useTransaction) {
                 $pdo->beginTransaction();
             }
 
             try {
-                $knownTables = $schema !== 'dbo'
-                    ? array_values(array_unique(array_merge(
-                        $this->sandbox()->listTables($pdo, $schema),
-                        $this->rewriter()->extractTableNames("{$schemaSql}\n{$setupDdl}\n{$setupDml}\n{$answer}")
-                    )))
-                    : [];
-
-                $rewrite = fn (string $sql) => $schema !== 'dbo'
-                    ? $this->rewriter()->rewrite($sql, $schema, $knownTables)
-                    : $sql;
+                $knownTables = array_values(array_unique(array_merge(
+                    $this->sandbox()->listTables($pdo, $schema),
+                    $this->rewriter()->extractTableNames("{$schemaSql}\n{$setupDdl}\n{$setupDml}\n{$answer}")
+                )));
+                $rewrite = fn (string $sql) => $this->rewriter()->rewrite($sql, $schema, $knownTables);
 
                 // Cộng dồn: schema sinh viên đã có bảng thì giữ nguyên và chạy tiếp; chỉ dựng trạng thái xuất phát khi trống.
                 $needsBaseline = !$cumulative || empty($this->sandbox()->listTables($pdo, $schema));
                 if ($needsBaseline) {
-                    $this->cleanDboSchema($pdo, $schema);
+                    $this->sandbox()->cleanSchema($pdo, $schema);
 
                     if (in_array($startFrom, ['structure', 'provided'], true)) {
-                        $this->executeSqlBatches($pdo, $rewrite($schemaSql));
+                        $this->executor()->executeSqlBatches($pdo, $rewrite($schemaSql));
                     }
                     if ($startFrom === 'provided') {
-                        $this->executeSqlBatches($pdo, $rewrite($seedData));
+                        $this->executor()->executeSqlBatches($pdo, $rewrite($seedData));
                     }
                     if (trim($setupDdl) !== '') {
-                        $this->executeSqlBatches($pdo, $rewrite($setupDdl));
+                        $this->executor()->executeSqlBatches($pdo, $rewrite($setupDdl));
                     }
                     if (trim($setupDml) !== '') {
-                        $this->executeSqlBatches($pdo, $rewrite($setupDml));
+                        $this->executor()->executeSqlBatches($pdo, $rewrite($setupDml));
                     }
                 }
 
@@ -851,10 +609,9 @@ class ProblemWorkspaceService
                 $startingDataTables = $part === 'DML' ? $this->readWorkspaceTables($pdo, $startingSchemaTables, 1000, true, $schema) : [];
 
                 $elapsedMs = 0.0;
-                $rowCounts = [];
                 if (!$prepareOnly) {
                     $start = microtime(true);
-                    $this->executeSqlBatchesCountingRows($pdo, $rewrite($answer), $rowCounts);
+                    $this->executor()->executeSqlBatchesCountingRows($pdo, $rewrite($answer), $rowCounts);
                     $elapsedMs = round((microtime(true) - $start) * 1000, 3);
                 }
 
@@ -884,22 +641,18 @@ class ProblemWorkspaceService
                 }
 
                 return $result;
-            } finally {
-                if (!$persist && $pdo->inTransaction()) {
-                    $pdo->rollBack();
+            } catch (\Throwable $e) {
+                SandboxFailure::rethrow($e);
+                // Trên schema của sinh viên: trả kèm những gì đang có sau lỗi.
+                if (!$cumulative) {
+                    throw $e;
                 }
-                if ($isolated) {
-                    $this->dropScratchContents($schema, $pdo);
-                }
-            }
-        } catch (\Throwable $e) {
-            $errResult = [
-                'status'          => 'Error',
-                'message'         => $e->getMessage(),
-                'executionTimeMs' => 0,
-                'rowCounts'       => $rowCounts ?? [],
-            ];
-            if ($persist && isset($pdo)) {
+                $errResult = [
+                    'status'          => 'Error',
+                    'message'         => $e->getMessage(),
+                    'executionTimeMs' => 0,
+                    'rowCounts'       => $rowCounts,
+                ];
                 try {
                     [$errSchemaTables] = $this->readWorkspaceSchema($pdo, $schema);
                     $errResult['schemaTables'] = $errSchemaTables;
@@ -907,70 +660,80 @@ class ProblemWorkspaceService
                 } catch (\Throwable) {
                     // Ignore secondary read failure
                 }
+
+                return $errResult;
+            } finally {
+                if ($useTransaction && $pdo->inTransaction()) {
+                    $pdo->rollBack();
+                }
             }
+            });
+        } catch (\Throwable $e) {
+            SandboxFailure::rethrow($e);
+            $errResult = [
+                'status'          => 'Error',
+                'message'         => $e->getMessage(),
+                'executionTimeMs' => 0,
+                'rowCounts'       => $rowCounts,
+            ];
+            // Giữ dạng trả về cũ của lượt chạy trên bản sao tạm: không còn bảng nào.
+            if (!$useTransaction) {
+                $errResult['schemaTables'] = [];
+                $errResult['tables'] = [];
+            }
+
             return $errResult;
         }
     }
 
     /**
-     * Execute a single TRIGGER stage run inside an isolated transaction or persisted student schema.
+     * Execute a single TRIGGER stage run on an already opened sandbox connection. Không `$persist` thì cả lượt chạy
+     * nằm trong một giao dịch rồi hủy.
      */
-    protected function runTriggerSingle(
+    protected function runTriggerOn(
+        \PDO $pdo,
+        string $safeSchema,
+        bool $persist,
         string $schemaSql,
         string $seedData,
         string $startFrom,
         string $setupDdl,
         string $setupDml,
         string $triggerSql,
-        string $probeSql = '',
-        bool $allTables = false,
-        string $schema = 'dbo',
-        bool $persist = false,
-        bool $cumulative = false
+        string $probeSql,
+        bool $allTables,
+        bool $cumulative
     ): array {
         $prepareOnly = trim($triggerSql) === '';
         $elapsedMs = 0.0;
-        $safeSchema = $this->sandbox()->sanitizeSchemaName($schema);
-        $persist = $persist && $safeSchema !== 'dbo';
 
         try {
-            $this->ensureSqlServerDatabase();
-            /** @var \PDO $pdo */
-            $pdo = DB::connection('sqlsrv')->getPdo();
-
-            if ($persist) {
-                $this->sandbox()->ensureSchema($pdo, $safeSchema);
-            } else {
+            if (!$persist) {
                 $pdo->beginTransaction();
             }
 
             try {
-                $knownTables = $safeSchema !== 'dbo'
-                    ? array_values(array_unique(array_merge(
-                        $this->sandbox()->listTables($pdo, $safeSchema),
-                        $this->rewriter()->extractTableNames("{$schemaSql}\n{$setupDdl}\n{$setupDml}\n{$triggerSql}")
-                    )))
-                    : [];
-
-                $rewrite = fn (string $sql) => $safeSchema !== 'dbo'
-                    ? $this->rewriter()->rewrite($sql, $safeSchema, $knownTables)
-                    : $sql;
+                $knownTables = array_values(array_unique(array_merge(
+                    $this->sandbox()->listTables($pdo, $safeSchema),
+                    $this->rewriter()->extractTableNames("{$schemaSql}\n{$setupDdl}\n{$setupDml}\n{$triggerSql}")
+                )));
+                $rewrite = fn (string $sql) => $this->rewriter()->rewrite($sql, $safeSchema, $knownTables);
 
                 // Cộng dồn: giữ những gì sinh viên đã có, chỉ dựng trạng thái xuất phát khi schema còn trống.
                 if (!$cumulative || empty($this->sandbox()->listTables($pdo, $safeSchema))) {
-                    $this->cleanDboSchema($pdo, $safeSchema);
+                    $this->sandbox()->cleanSchema($pdo, $safeSchema);
 
                     if ($startFrom !== 'empty') {
-                        $this->executeSqlBatches($pdo, $rewrite($schemaSql));
+                        $this->executor()->executeSqlBatches($pdo, $rewrite($schemaSql));
                     }
                     if ($startFrom === 'provided') {
-                        $this->executeSqlBatches($pdo, $rewrite($seedData));
+                        $this->executor()->executeSqlBatches($pdo, $rewrite($seedData));
                     }
                     if (trim($setupDdl) !== '') {
-                        $this->executeSqlBatches($pdo, $rewrite($setupDdl));
+                        $this->executor()->executeSqlBatches($pdo, $rewrite($setupDdl));
                     }
                     if (trim($setupDml) !== '') {
-                        $this->executeSqlBatches($pdo, $rewrite($setupDml));
+                        $this->executor()->executeSqlBatches($pdo, $rewrite($setupDml));
                     }
                 }
 
@@ -979,13 +742,14 @@ class ProblemWorkspaceService
 
                 if (!$prepareOnly) {
                     $start = microtime(true);
-                    $this->executeSqlBatches($pdo, $rewrite($triggerSql));
+                    $this->executor()->executeSqlBatches($pdo, $rewrite($triggerSql));
                     $elapsedMs = round((microtime(true) - $start) * 1000, 3);
 
                     if (trim($probeSql) !== '') {
                         try {
-                            $this->executeSqlBatches($pdo, $rewrite($probeSql));
+                            $this->executor()->executeSqlBatches($pdo, $rewrite($probeSql));
                         } catch (\Throwable $e) {
+                            SandboxFailure::rethrow($e);
                             // Trigger chặn thao tác (RAISERROR/THROW/ROLLBACK): đây là một kết quả hợp lệ của kịch bản,
                             // không phải lỗi chạy. Giao dịch ngoài có thể đã bị trigger hủy nên không đọc lại dữ liệu.
                             return [
@@ -1072,6 +836,7 @@ class ProblemWorkspaceService
                 }
             }
         } catch (\Throwable $e) {
+            SandboxFailure::rethrow($e);
             return [
                 'status'          => 'Error',
                 'part'            => 'TRIGGER',
@@ -1093,7 +858,18 @@ class ProblemWorkspaceService
         string $triggerSql,
         array $probes
     ): array {
-        $base = $this->runTriggerSingle($schemaSql, $seedData, $startFrom, $setupDdl, $setupDml, $triggerSql, '', true);
+        // Mỗi kịch bản chạy trên một schema tạm trống riêng.
+        $runProbe = function (string $probe) use ($schemaSql, $seedData, $startFrom, $setupDdl, $setupDml, $triggerSql): array {
+            try {
+                return $this->executor()->withScratch(fn (\PDO $pdo, string $schema) => $this->runTriggerOn($pdo, $schema, false,
+                    $schemaSql, $seedData, $startFrom, $setupDdl, $setupDml, $triggerSql, $probe, true, false));
+            } catch (\Throwable $e) {
+                SandboxFailure::rethrow($e);
+                return ['status' => 'Error', 'message' => $e->getMessage()];
+            }
+        };
+
+        $base = $runProbe('');
         $before = [];
         foreach ($base['tables'] ?? [] as $tbl) {
             $before[$tbl['name']] = $tbl['rows'];
@@ -1102,7 +878,7 @@ class ProblemWorkspaceService
         $preview = [];
         foreach ($probes as $idx => $probe) {
             $scenarioNum = $idx + 1;
-            $run = $this->runTriggerSingle($schemaSql, $seedData, $startFrom, $setupDdl, $setupDml, $triggerSql, $probe, true);
+            $run = $runProbe((string) $probe);
             if (($run['status'] ?? '') !== 'Success') {
                 $preview[] = [
                     'scenario'      => $scenarioNum,
@@ -1258,16 +1034,31 @@ class ProblemWorkspaceService
     /**
      * Run or submit a student DQL query on a problem.
      */
-    public function runOrSubmitDql(Problem $problem, array $data, User $user, bool $isSubmit = false): array
-    {
+    /**
+     * Chạy hoặc nộp một câu DQL.
+     *
+     * $data đến từ request của người dùng. Các tham số còn lại quyết định việc lưu bài, che điểm và schema chạy,
+     * nên chỉ nơi gọi trong backend được đặt, không bao giờ đọc từ $data:
+     * - $store: false khi chỉ cần kết quả chấm, nơi gọi tự lưu bài.
+     * - $revealScore: bên chấm cần điểm thật kể cả khi hoạt động ẩn điểm.
+     * - $questionOnly: nộp riêng một câu, không tính là nộp toàn bài.
+     * - $schemaName: schema gốc để dựng bản sao tạm; null là schema của chính người dùng.
+     */
+    public function runOrSubmitDql(
+        Problem $problem,
+        array $data,
+        User $user,
+        bool $isSubmit = false,
+        bool $store = true,
+        bool $revealScore = false,
+        bool $questionOnly = false,
+        ?string $schemaName = null
+    ): array {
         $query = (string) ($data['query'] ?? $data['script'] ?? '');
         $solutionId = $data['solutionId'] ?? $data['solution_id'] ?? $data['questionId'] ?? $data['question_id'] ?? null;
-        $skipStore = (bool) ($data['_skipStore'] ?? false);
         $source = (string) ($data['source'] ?? 'Practice');
         $context = (string) ($data['context'] ?? 'Practice');
         $databaseType = (string) ($data['database'] ?? 'SQL Server');
-        $schemaName = $this->sandbox()->studentSchemaName($user->id, $context, $problem->id);
-
         $solutions = $problem->sqlSolutions()->orderBy('order_index')->get();
         $enabledSolutions = $solutions->filter(fn ($s) => $s->enabled && trim($s->query) !== '')->values();
         $targetSolution = $solutionId
@@ -1310,86 +1101,58 @@ class ProblemWorkspaceService
         $firstError = null;
         $elapsedMs = 0.0;
 
-        $schemaName = !empty($data['schemaName'])
-            ? $this->sandbox()->sanitizeSchemaName((string) $data['schemaName'])
+        $schemaName = $schemaName
+            ? $this->sandbox()->sanitizeSchemaName($schemaName)
             : $this->sandbox()->studentSchemaName($user->id, $context, $problem->id);
 
         try {
-            $this->ensureSqlServerDatabase();
-            /** @var \PDO $pdo */
-            $pdo = DB::connection('sqlsrv')->getPdo();
-            // Truy vấn chạy trên bản sao tạm của CSDL tham chiếu (schema `<schema>_x`), xóa ngay sau khi chạy;
+            // Truy vấn chạy trên bản sao tạm của CSDL tham chiếu (mỗi bộ dữ liệu một schema tạm, dọn ngay sau khi chạy);
             // không dùng và không đổi các bảng sinh viên tự tạo ở câu DDL.
-            $workSchema = $this->sandbox()->sanitizeSchemaName($schemaName . '_x');
-            $this->sandbox()->ensureSchema($pdo, $workSchema);
-
             foreach ($casesToRun as [$datasetIndex, $tc]) {
                 $script = $tc->scripts->first();
                 $schemaSql = $script?->create_script ?? '';
                 $seedSql = $script?->insert_script ?? '';
                 $refQuery = $targetSolution ? $targetSolution->query : ($tc->expected_query ?? '');
 
-                $useStudentSchema = ($datasetIndex === 0);
-                $targetSchema = $useStudentSchema ? $workSchema : 'dbo';
-
-                if ($useStudentSchema) {
-                    $knownTables = $this->rewriter()->extractTableNames("{$schemaSql}\n{$setupSql}");
-                    try {
-                        $this->cleanDboSchema($pdo, $workSchema);
-                        if (trim($schemaSql) !== '') {
-                            $this->executeSqlBatches($pdo, $this->rewriter()->rewrite($schemaSql, $workSchema, $knownTables));
-                            if (trim($seedSql) !== '') {
-                                $this->executeSqlBatches($pdo, $this->rewriter()->rewrite($seedSql, $workSchema, $knownTables));
-                            }
-                            if (trim($setupSql) !== '') {
-                                $this->executeSqlBatches($pdo, $this->rewriter()->rewrite($setupSql, $workSchema, $knownTables));
-                            }
-                            $knownTables = array_values(array_unique(array_merge(
-                                $knownTables,
-                                $this->sandbox()->listTables($pdo, $workSchema)
-                            )));
-                        }
-
-                        $rewrittenRef = trim($refQuery) !== '' ? $this->rewriter()->rewrite($refQuery, $workSchema, $knownTables) : '';
-                        $rewrittenStudent = $this->rewriter()->rewrite($query, $workSchema, $knownTables);
-
-                        $pdo->beginTransaction();
+                [$expected, $actual] = $this->executor()->withScratch(function (\PDO $pdo, string $workSchema) use ($schemaSql, $seedSql, $setupSql, $refQuery, $query, $expectedOutputs, $datasetIndex, $isSubmit) {
+                    $asReference = function (\Closure $step) use ($isSubmit) {
                         try {
-                            $expected = $expectedOutputs[$datasetIndex] ?? null;
-                            if (!$expected && $rewrittenRef !== '') {
-                                $expected = $this->executeSelectQuery($pdo, $rewrittenRef, 10000);
-                            }
-                            $actual = $this->executeSelectQuery($pdo, $rewrittenStudent, 10000);
-                        } finally {
-                            if ($pdo->inTransaction()) {
-                                $pdo->rollBack();
+                            return $step();
+                        } catch (\Throwable $e) {
+                            SandboxFailure::rethrow($e);
+                            throw $isSubmit ? new ReferenceSolutionException($e->getMessage(), $e) : $e;
+                        }
+                    };
+                    $knownTables = $this->rewriter()->extractTableNames("{$schemaSql}\n{$setupSql}");
+                    if (trim($schemaSql) !== '') {
+                        foreach ([$schemaSql, $seedSql, $setupSql] as $setup) {
+                            if (trim($setup) !== '') {
+                                $asReference(fn () => $this->executor()->executeSqlBatches($pdo, $this->rewriter()->rewrite($setup, $workSchema, $knownTables)));
                             }
                         }
-                    } finally {
-                        $this->dropScratchContents($workSchema, $pdo);
+                        $knownTables = array_values(array_unique(array_merge(
+                            $knownTables,
+                            $this->sandbox()->listTables($pdo, $workSchema)
+                        )));
                     }
-                } else {
+
+                    $rewrittenRef = trim($refQuery) !== '' ? $this->rewriter()->rewrite($refQuery, $workSchema, $knownTables) : '';
+                    $rewrittenStudent = $this->rewriter()->rewrite($query, $workSchema, $knownTables);
+
                     $pdo->beginTransaction();
                     try {
-                        $this->cleanDboSchema($pdo, $targetSchema);
-                        $this->executeSqlBatches($pdo, $schemaSql);
-                        $this->executeSqlBatches($pdo, $seedSql);
-                        if (trim($setupSql) !== '') {
-                            $this->executeSqlBatches($pdo, $setupSql);
-                        }
-
                         $expected = $expectedOutputs[$datasetIndex] ?? null;
-                        if (!$expected && trim($refQuery) !== '') {
-                            $expected = $this->executeSelectQuery($pdo, $refQuery, 10000);
+                        if (!$expected && $rewrittenRef !== '') {
+                            $expected = $asReference(fn () => $this->executor()->executeSelectQuery($pdo, $rewrittenRef, 10000));
                         }
 
-                        $actual = $this->executeSelectQuery($pdo, $query, 10000);
+                        return [$expected, $this->executor()->executeSelectQuery($pdo, $rewrittenStudent, 10000)];
                     } finally {
                         if ($pdo->inTransaction()) {
                             $pdo->rollBack();
                         }
                     }
-                }
+                });
 
                 $elapsedMs += $actual['executionTimeMs'] ?? 0;
                 $publicActual = [
@@ -1460,7 +1223,6 @@ class ProblemWorkspaceService
 
             $status = $passed === $total ? 'Accepted' : ($passed > 0 ? 'Partial' : 'Wrong Answer');
             $score = $status === 'Accepted' ? 100 : ($status === 'Partial' ? (int) round(($passed / $total) * 100) : 0);
-            $isQuestionSub = !empty($data['_questionSubmission']);
 
             $section = [
                 'part'            => 'SQL',
@@ -1472,7 +1234,7 @@ class ProblemWorkspaceService
                 'comparisons'     => $comparisons,
                 'table'           => $lastTable,
             ];
-            if ($isQuestionSub) {
+            if ($questionOnly) {
                 $section['questionId'] = $solutionId;
                 $section['_questionSubmission'] = [
                     'part'       => 'SQL',
@@ -1482,7 +1244,7 @@ class ProblemWorkspaceService
             }
 
             $subId = null;
-            if (!$skipStore) {
+            if ($store) {
                 $subId = (string) Str::uuid();
                 Submission::create([
                     'id'            => $subId,
@@ -1507,16 +1269,16 @@ class ProblemWorkspaceService
             $activity = (in_array($source, ['Assignments', 'ExamSession', 'Assignment'], true) && $context && $context !== 'Practice')
                 ? Assignment::find($context)
                 : null;
-            // `_forGrading`: bên chấm (ActivityAttemptGradingService) cần kết quả thật để tính điểm; việc che điểm
-            // với sinh viên do bên gọi/bên đọc lo. Không có cờ này thì ca thi ẩn điểm sẽ luôn bị chấm 0.
-            $scoreVisible = !empty($data['_forGrading']) || !$activity || (bool) $activity->show_scores_after_submit;
+            // $revealScore: bên chấm (ActivityAttemptGradingService) cần kết quả thật để tính điểm; việc che điểm
+            // với sinh viên do bên gọi/bên đọc lo. Không có nó thì ca thi ẩn điểm sẽ luôn bị chấm 0.
+            $scoreVisible = $revealScore || !$activity || (bool) $activity->show_scores_after_submit;
             // Nộp từng câu trong kỳ thi: đúng/sai và bảng so sánh luôn hiện, điểm số vẫn theo "Hiện điểm sau khi nộp".
-            $resultVisible = $scoreVisible || ($isQuestionSub && $this->isExamActivity($activity));
+            $resultVisible = $scoreVisible || ($questionOnly && $this->isExamActivity($activity));
 
             return [
                 'id'              => $subId,
-                'questionId'      => $isQuestionSub ? $solutionId : null,
-                'questionOnly'    => $isQuestionSub,
+                'questionId'      => $questionOnly ? $solutionId : null,
+                'questionOnly'    => $questionOnly,
                 'status'          => $resultVisible ? $status : 'Submitted',
                 'message'         => $resultVisible ? $section['message'] : 'Your submission has been saved. Scores are hidden by your instructor.',
                 'table'           => $resultVisible ? $lastTable : null,
@@ -1531,6 +1293,7 @@ class ProblemWorkspaceService
                 'sections'        => $resultVisible ? [$this->publicQuestionSection($section, $scoreVisible)] : [],
             ];
         } catch (\Throwable $e) {
+            SandboxFailure::rethrow($e);
             return [
                 'status'  => 'Runtime Error',
                 'message' => $e->getMessage(),
@@ -1598,50 +1361,29 @@ class ProblemWorkspaceService
         $key = 'dql-expected:' . sha1(json_encode([$refQuery, $schemaSql, $seedSql, $setupSql]));
 
         return Cache::remember($key, now()->addDay(), function () use ($refQuery, $schemaSql, $seedSql, $setupSql, $key) {
-            $schema = $this->sandbox()->sanitizeSchemaName('exp_' . substr(sha1($key), 0, 20));
             try {
-                $this->ensureSqlServerDatabase();
-                /** @var \PDO $pdo */
-                $pdo = DB::connection('sqlsrv')->getPdo();
-                $this->sandbox()->ensureSchema($pdo, $schema);
-                try {
-                    $this->cleanDboSchema($pdo, $schema);
+                return $this->executor()->withScratch(function (\PDO $pdo, string $schema) use ($refQuery, $schemaSql, $seedSql, $setupSql) {
                     $known = $this->rewriter()->extractTableNames("{$schemaSql}\n{$setupSql}");
                     foreach ([$schemaSql, $seedSql, $setupSql] as $script) {
                         if (trim($script) !== '') {
-                            $this->executeSqlBatches($pdo, $this->rewriter()->rewrite($script, $schema, $known));
+                            $this->executor()->executeSqlBatches($pdo, $this->rewriter()->rewrite($script, $schema, $known));
                         }
                     }
                     $known = array_values(array_unique(array_merge($known, $this->sandbox()->listTables($pdo, $schema))));
 
                     $pdo->beginTransaction();
                     try {
-                        return $this->executeSelectQuery($pdo, $this->rewriter()->rewrite($refQuery, $schema, $known), 10000);
+                        return $this->executor()->executeSelectQuery($pdo, $this->rewriter()->rewrite($refQuery, $schema, $known), 10000);
                     } finally {
                         if ($pdo->inTransaction()) {
                             $pdo->rollBack();
                         }
                     }
-                } finally {
-                    $this->dropScratchContents($schema, $pdo);
-                }
+                });
             } catch (\Throwable) {
                 return null;
             }
         });
-    }
-
-    /** Dọn sạch schema tạm của chạy cô lập (giữ lại schema rỗng cho lần sau). Lỗi dọn dẹp bị bỏ qua. */
-    protected function dropScratchContents(string $schema, ?\PDO $pdo = null): void
-    {
-        try {
-            $pdo ??= DB::connection('sqlsrv')->getPdo();
-            if ($pdo->inTransaction()) {
-                return;
-            }
-            $this->cleanDboSchema($pdo, $schema);
-        } catch (\Throwable) {
-        }
     }
 
     /**
@@ -1655,15 +1397,17 @@ class ProblemWorkspaceService
         $empty = ['schemaName' => $schema, 'schemaTables' => [], 'tables' => []];
 
         try {
-            $this->ensureSqlServerDatabase();
-            /** @var \PDO $pdo */
-            $pdo = DB::connection('sqlsrv')->getPdo();
-            if ($this->sandbox()->schemaExists($pdo, $schema)) {
-                $this->cleanDboSchema($pdo, $schema);
-            }
+            SandboxLock::run(function () use ($schema) {
+                /** @var \PDO $pdo */
+                $pdo = DB::connection('sqlsrv')->getPdo();
+                if ($this->sandbox()->schemaExists($pdo, $schema)) {
+                    $this->sandbox()->cleanSchema($pdo, $schema);
+                }
+            });
 
             return ['status' => 'Success'] + $empty;
         } catch (\Throwable $e) {
+            SandboxFailure::rethrow($e);
             return ['status' => 'Error', 'message' => $e->getMessage()] + $empty;
         }
     }
@@ -1681,23 +1425,23 @@ class ProblemWorkspaceService
         $empty = ['status' => 'Success', 'schemaName' => $schema, 'schemaTables' => [], 'tables' => []];
 
         try {
-            $this->ensureSqlServerDatabase();
-            /** @var \PDO $pdo */
-            $pdo = DB::connection('sqlsrv')->getPdo();
-
-            if (!$this->sandbox()->schemaExists($pdo, $schema)) {
+            if (!SandboxLock::run(fn () => $this->sandbox()->schemaExists(DB::connection('sqlsrv')->getPdo(), $schema))) {
                 return $empty;
             }
 
-            [$schemaTables] = $this->readWorkspaceSchema($pdo, $schema);
+            // Đọc dưới quyền của chính schema đó: cột tính toán trong bảng của sinh viên có thể gọi hàm do họ viết.
+            return $this->executor()->withSchema($schema, function (\PDO $pdo) use ($schema) {
+                [$schemaTables] = $this->readWorkspaceSchema($pdo, $schema);
 
-            return [
-                'status'       => 'Success',
-                'schemaName'   => $schema,
-                'schemaTables' => $schemaTables,
-                'tables'       => $this->readWorkspaceTables($pdo, $schemaTables, 1000, false, $schema),
-            ];
+                return [
+                    'status'       => 'Success',
+                    'schemaName'   => $schema,
+                    'schemaTables' => $schemaTables,
+                    'tables'       => $this->readWorkspaceTables($pdo, $schemaTables, 1000, false, $schema),
+                ];
+            });
         } catch (\Throwable $e) {
+            SandboxFailure::rethrow($e);
             return ['status' => 'Error', 'message' => $e->getMessage()] + $empty;
         }
     }
@@ -1759,8 +1503,6 @@ class ProblemWorkspaceService
             'schema'      => $schemaSql,
             'seedData'    => $seedSql,
             'prepareOnly' => $prepareOnly,
-            'schemaName'  => $schemaName,
-            'persist'     => true,
             'question'    => [
                 'id'        => $stageQuestion['id'] ?? 'q1',
                 'answer'    => $answerScript,
@@ -1769,7 +1511,7 @@ class ProblemWorkspaceService
                 'setupDml'  => $stageQuestion['setupDml'] ?? $stageQuestion['setup_dml'] ?? '',
                 'probes'    => [],
             ],
-        ]);
+        ], $schemaName, persist: true);
 
         if ($stageQuestion && isset($stageQuestion['id'])) {
             $result['questionId'] = $stageQuestion['id'];
@@ -1824,6 +1566,35 @@ class ProblemWorkspaceService
         if ($activity->closes && now()->greaterThan($activity->closes)) {
             abort(403, 'Đã quá hạn nộp bài.');
         }
+    }
+
+    /**
+     * Luật của một lần nộp bài chính thức (cả bài toán) vào bài tập hoặc ca thi: sinh viên đang thi phải dùng
+     * "Nộp và thoát", còn trong hạn và còn lượt nộp. Lần nộp từng câu không tính vào số lượt.
+     *
+     * @return int số lần đã nộp chính thức trước lần này
+     */
+    public function assertOfficialSubmissionAllowed(Problem $problem, Assignment $activity, User $user): int
+    {
+        if ($this->isExamActivity($activity) && !app(StaffAccess::class)->isStaff($user)) {
+            abort(403, 'Use Submit & Exit to submit the complete exam.');
+        }
+        $this->assertActivitySubmissionWindow($activity, $user);
+
+        $officialCount = Submission::where('user_id', $user->id)
+            ->where('context', $activity->id)
+            ->where('problem_id', $problem->id)
+            ->whereIn('source', ['Assignments', 'ExamSession', 'Assignment'])
+            ->whereDoesntHave('workspaceResult', function ($q) {
+                $q->whereRaw("JSON_EXTRACT(sections, '$[0]._questionSubmission.part') IS NOT NULL");
+            })
+            ->count();
+
+        if ($activity->max_submissions !== null && $officialCount >= (int) $activity->max_submissions) {
+            abort(403, 'You have reached the submission limit for this problem.');
+        }
+
+        return $officialCount;
     }
 
     public function resolveSqlSolutionsForGrading(Problem $problem, ?array $selection = null): \Illuminate\Support\Collection
@@ -1936,8 +1707,7 @@ class ProblemWorkspaceService
         }
 
         if ($part === 'SQL') {
-            $data['_questionSubmission'] = true;
-            return $this->runOrSubmitDql($problem, $data, $user, true);
+            return $this->runOrSubmitDql($problem, $data, $user, true, questionOnly: true);
         }
 
         $solutionId = $data['solutionId'] ?? $data['solution_id'] ?? $data['questionId'] ?? $data['question_id'] ?? null;
@@ -1985,9 +1755,6 @@ class ProblemWorkspaceService
             'schema'      => $schemaSql,
             'seedData'    => $seedSql,
             'prepareOnly' => false,
-            'schemaName'  => $schemaName,
-            'persist'     => true,
-            'isolated'    => true,
             'question'    => [
                 'id'        => $stageQuestion['id'] ?? 'q1',
                 'answer'    => $studentScript,
@@ -1996,7 +1763,7 @@ class ProblemWorkspaceService
                 'setupDml'  => $setupDml,
                 'probes'    => $probes,
             ],
-        ]);
+        ], $schemaName, persist: true, isolated: true);
 
         if (($actualRun['status'] ?? '') === 'Error') {
             $status = 'Runtime Error';
@@ -2004,7 +1771,7 @@ class ProblemWorkspaceService
             $total = 1;
             $msg = $actualRun['message'] ?? 'Runtime Error';
         } else {
-            $expectedRun = $this->validateStage([
+            $expectedRun = $this->referenceStageRun([
                 'part'        => $part,
                 'schema'      => $schemaSql,
                 'seedData'    => $seedSql,
@@ -2110,28 +1877,8 @@ class ProblemWorkspaceService
             ? AssignmentProblem::where('assignment_id', $activity->id)->where('problem_id', $problem->id)->first()
             : null;
 
-        if ($activity && $activity->exam_mode && !app(StaffAccess::class)->isStaff($user)) {
-            abort(403, 'Use Submit & Exit to submit the complete exam.');
-        }
-        $this->assertActivitySubmissionWindow($activity, $user);
-
-        $used = null;
         $maximum = $member ? (float) $member->points : 100.0;
-        if ($activity) {
-            $officialCount = Submission::where('user_id', $user->id)
-                ->where('context', $activity->id)
-                ->where('problem_id', $problem->id)
-                ->whereIn('source', ['Assignments', 'ExamSession', 'Assignment'])
-                ->whereDoesntHave('workspaceResult', function ($q) {
-                    $q->whereRaw("JSON_EXTRACT(sections, '$[0]._questionSubmission.part') IS NOT NULL");
-                })
-                ->count();
-
-            if ($activity->max_submissions !== null && $officialCount >= (int) $activity->max_submissions) {
-                abort(403, 'You have reached the submission limit for this problem.');
-            }
-            $used = $officialCount + 1;
-        }
+        $used = $activity ? $this->assertOfficialSubmissionAllowed($problem, $activity, $user) + 1 : null;
 
         $parts = ($member && is_array($member->workspace_parts))
             ? $member->workspace_parts
@@ -2200,8 +1947,7 @@ class ProblemWorkspaceService
                         'solutionId' => $sol->id,
                         'source'     => $source,
                         'context'    => $context,
-                        '_skipStore' => true,
-                    ], $user, true);
+                    ], $user, true, store: false);
 
                     $qPassed = (int) ($run['passed'] ?? 0);
                     $qTotal = max(1, (int) ($run['total'] ?? 1));
@@ -2280,9 +2026,6 @@ class ProblemWorkspaceService
                         'schema'      => $schemaSql,
                         'seedData'    => $seedSql,
                         'prepareOnly' => false,
-                        'schemaName'  => $schemaName,
-                        'persist'     => true,
-                        'isolated'    => true,
                         'question'    => [
                             'id'        => $qid,
                             'answer'    => $studentScript,
@@ -2291,12 +2034,12 @@ class ProblemWorkspaceService
                             'setupDml'  => $setupDml,
                             'probes'    => $probes,
                         ],
-                    ]);
+                    ], $schemaName, persist: true, isolated: true);
 
                     $matched = false;
                     $msg = $actualRun['message'] ?? '';
                     if (($actualRun['status'] ?? '') !== 'Error') {
-                        $expectedRun = $this->validateStage([
+                        $expectedRun = $this->referenceStageRun([
                             'part'        => $part,
                             'schema'      => $schemaSql,
                             'seedData'    => $seedSql,
@@ -2450,7 +2193,15 @@ class ProblemWorkspaceService
             return true;
         }
 
-        return ($actual['changedTables'] ?? []) == ($expected['changedTables'] ?? [])
+        // Thứ tự bảng đọc từ SQL Server không cố định giữa hai lượt chạy, nên so tập tên bảng chứ không so thứ tự.
+        $names = function (array $tables): array {
+            $tables = array_map(fn ($name) => strtolower((string) $name), $tables);
+            sort($tables);
+
+            return $tables;
+        };
+
+        return $names($actual['changedTables'] ?? []) === $names($expected['changedTables'] ?? [])
             && ($actual['dataHash'] ?? null) === ($expected['dataHash'] ?? null);
     }
 
@@ -2470,6 +2221,8 @@ class ProblemWorkspaceService
             return true;
         }
 
-        return ($actualRun['tables'] ?? []) == ($expectedRun['tables'] ?? []);
+        $byName = fn (array $tables) => collect($tables)->keyBy(fn ($t) => strtolower((string) ($t['name'] ?? '')))->sortKeys()->all();
+
+        return $byName($actualRun['tables'] ?? []) == $byName($expectedRun['tables'] ?? []);
     }
 }

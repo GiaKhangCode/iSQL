@@ -162,7 +162,7 @@ class ClassRosterControllerTest extends TestCase
         $this->deleteJson(self::A . "/{$this->class->id}/members/{$s->id}")->assertOk();
         $this->postJson(self::A . "/{$this->class->id}/students", ['student_ids' => [$s->id]])->assertStatus(201);
         $this->deleteJson(self::A . "/{$this->class->id}/students/{$s->id}")->assertOk();
-        $this->assertContains($s->id, array_column($this->getJson(self::A . '/students')->assertOk()->json(), 'id'));
+        $this->assertContains($s->id, array_column($this->getJson(self::A . '/students?search=' . urlencode($s->email))->assertOk()->json('data'), 'id'));
     }
 
     /** Admin chỉ có class.manage; đặt lại mật khẩu cần thêm student.reset_password (vai trò khác hoặc gán riêng). */
@@ -305,16 +305,29 @@ class ClassRosterControllerTest extends TestCase
         $inactive = $this->makeUser('student', ['status' => 'Inactive']);
         $teacher = $this->makeUser('instructor_practical');
 
-        $res = $this->getJson(self::T . '/students')->assertOk();
+        $res = $this->getJson(self::T . '/students?search=' . urlencode($a->email))->assertOk();
+        $this->assertSame([$a->id], array_column($res->json('data'), 'id'));
+        $this->assertSame([], $this->getJson(self::T . '/students?search=' . urlencode($inactive->email))->json('data'));
+        $this->assertSame([], $this->getJson(self::T . '/students?search=' . urlencode($teacher->email))->json('data'));
 
-        $ids = array_column($res->json(), 'id');
-        $this->assertContains($a->id, $ids);
-        $this->assertContains($b->id, $ids);
-        $this->assertNotContains($inactive->id, $ids);
-        $this->assertNotContains($teacher->id, $ids);
-        $this->assertLessThan(array_search($b->id, $ids), array_search($a->id, $ids));
+        // "rcz binh" khớp "RCZ Bình"; sinh viên đã ở trong lớp bị loại khỏi danh sách chọn.
+        $url = self::T . '/students?search=' . urlencode('rcz binh ' . $b->email) . '&exclude_class_id=' . $this->class->id;
+        $before = $this->getJson($url)->assertOk()->json();
+        $this->assertSame([$b->id], array_column($before['data'], 'id'));
+        $this->class->students()->attach($b->id, ['role' => 'Member', 'joined_at' => now()]);
+        $after = $this->getJson($url)->json();
+        $this->assertSame([], $after['data']);
+        $this->assertSame($before['availableTotal'] - 1, $after['availableTotal']);
 
-        $row = collect($res->json())->firstWhere('id', $a->id);
+        $pageOne = $this->getJson(self::T . '/students?per_page=1')->json();
+        $pageTwo = $this->getJson(self::T . '/students?per_page=1&page=2')->json();
+        $this->assertSame([1, 2], [$pageOne['page'], $pageTwo['page']]);
+        $this->assertCount(1, $pageTwo['data']);
+        $this->assertNotSame($pageOne['data'][0]['id'], $pageTwo['data'][0]['id']);
+        $this->assertSame($pageOne['total'], $pageOne['availableTotal']);
+
+
+        $row = collect($res->json('data'))->firstWhere('id', $a->id);
         $this->assertSame(['id', 'name', 'email', 'role', 'joined_at', 'joinedAt'], array_keys($row));
         $this->assertSame('student', $row['role']);
         $this->assertSame($row['joined_at'], $row['joinedAt']);

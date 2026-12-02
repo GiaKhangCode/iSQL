@@ -165,7 +165,7 @@ class ContestRemovalTest extends TestCase
         Sanctum::actingAs($outsider);
 
         $ids = fn (array $rows) => array_column($rows, 'id');
-        $this->assertNotContains($legacy->id, $ids($this->getJson('/api/assignments')->assertOk()->json()));
+        $this->assertNotContains($legacy->id, $ids($this->getJson('/api/assignments')->assertOk()->json('data')));
         $this->assertNotContains($legacy->id, $ids($this->getJson('/api/student/assignments')->assertOk()->json('assignments') ?? []));
         $this->getJson("/api/assignments/{$legacy->id}")->assertStatus(403);
     }

@@ -41,7 +41,7 @@ const output=await build({
   plugins:[{name:'exam-adapters',setup(b){
     const stub=(filter,contents)=>b.onLoad({filter},()=>({contents,loader:'tsx',resolveDir:process.cwd()}));
     stub(/shared[\\/]api[\\/]apiClient\.ts$/,'export const apiFetch = globalThis.__examApi;');
-    stub(/providers[\\/]AuthContext\.tsx$/,'export const useAuth=()=>({session:{id:"S",role:"student",...(globalThis.__directExam?{examSessionId:"A"}:{})}});');
+    stub(/providers[\\/]AuthContext\.tsx$/,'export const useAuth=()=>({session:{id:"S",account_type:"student",...(globalThis.__directExam?{examSessionId:"A"}:{})}});');
     stub(/context[\\/]LanguageContext\.tsx$/,'const t=s=>s;export const useLanguage=()=>({t});');
     stub(/ui[\\/]ui\.tsx$/,'export const Loading=()=> <p>Loading</p>;export const Dialog=({children,title,onClose})=><section role="dialog"><h2>{title}</h2>{children}</section>;');
   }}]

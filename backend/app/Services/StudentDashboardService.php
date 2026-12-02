@@ -28,7 +28,6 @@ class StudentDashboardService
             'hard'                => (int) ($difficultyCounts['Hard'] ?? 0),
             'continuing'          => $this->continuingProblems($user, $solvedProblemIds),
             'deadlines'           => [],
-            'recent_submissions'  => $this->recentSubmissions($user),
         ];
     }
 
@@ -88,17 +87,5 @@ class StudentDashboardService
                 ];
             })
             ->values();
-    }
-
-    /**
-     * 10 bài nộp mới nhất kèm bài toán.
-     */
-    private function recentSubmissions(User $user)
-    {
-        return Submission::where('user_id', $user->id)
-            ->with('problem')
-            ->orderBy('submitted_at', 'desc')
-            ->limit(10)
-            ->get();
     }
 }

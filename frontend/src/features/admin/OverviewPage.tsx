@@ -40,10 +40,11 @@ function OverviewActivityPanel({ activity, onClose }: { activity: any; onClose: 
 
   useEffect(() => {
     let cancelled = false;
-    Promise.allSettled([adminService.getClasses(), adminService.getUsers()]).then(([classResult, userResult]) => {
+    const actors = activity.by ? adminService.getUsers({ search: activity.by, perPage: 100 }) : Promise.resolve(null);
+    Promise.allSettled([adminService.getClasses(), actors]).then(([classResult, userResult]) => {
       if (cancelled) return;
       if (classResult.status === "fulfilled") setClasses(classResult.value);
-      if (userResult.status === "fulfilled") setUsers(userResult.value);
+      if (userResult.status === "fulfilled") setUsers(userResult.value?.data ?? []);
       if (classResult.status === "rejected" || userResult.status === "rejected") setError("Some related information could not be loaded.");
       setLoading(false);
     });

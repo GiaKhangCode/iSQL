@@ -13,6 +13,7 @@ use App\Models\Examination;
 use App\Models\ExamSessionPlan;
 use App\Models\User;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
@@ -311,59 +312,101 @@ class ExamAdmissionService
 
     public function hasUnlockedAdmission(?Request $request, User $student, Assignment $activity): bool
     {
-        if (!$activity->admission_required) {
-            return true;
+        return $this->unlockedAdmissions($request, $student, collect([$activity]))[$activity->id];
+    }
+
+    /**
+     * Sinh viên đã mở khóa thẻ dự thi của từng hoạt động chưa; hoạt động không yêu cầu thẻ luôn là đã mở.
+     * Số truy vấn không tăng theo số hoạt động (tối đa ba).
+     *
+     * Hoạt động yêu cầu thẻ được coi là đã mở khi thẻ ở trạng thái claimed và có một trong: token đăng nhập thi của
+     * đúng ca, cookie mở khóa hợp lệ, phiên trình duyệt thi đang hoạt động, hoặc nhật ký đã mở khóa.
+     *
+     * @param  Collection<int, Assignment>  $activities
+     * @return array<string, bool> khóa theo id hoạt động
+     */
+    public function unlockedAdmissions(?Request $request, User $student, Collection $activities): array
+    {
+        $result = [];
+        foreach ($activities as $activity) {
+            $result[$activity->id] = !$activity->admission_required;
         }
 
-        $row = ExamAdmission::where('session_id', $activity->id)
-            ->where('student_id', $student->id)
-            ->first();
-
-        if (!$row || $row->status !== 'claimed') {
-            return false;
+        $requiredIds = $activities->filter(fn (Assignment $a) => (bool) $a->admission_required)->pluck('id')->all();
+        if (empty($requiredIds)) {
+            return $result;
         }
 
-        // 1. Check if authenticated via Exam direct login token for this session
-        $token = $student->currentAccessToken();
-        if ($token && is_string($token->name) && str_starts_with($token->name, "exam:{$activity->id}:")) {
-            return true;
-        }
+        $claimed = ExamAdmission::where('student_id', $student->id)
+            ->whereIn('session_id', $requiredIds)
+            ->get()
+            ->where('status', 'claimed');
 
-        // 2. Check cookie if present
-        $cookieToken = $request?->cookie(self::COOKIE_NAME);
-        if (is_string($cookieToken) && str_contains($cookieToken, '.')) {
-            [$encoded, $sig] = explode('.', $cookieToken, 2);
-            $expected = hash_hmac('sha256', $encoded, (string) config('app.key', 'isql-secret'));
-            if (hash_equals($expected, $sig)) {
-                $pad = strlen($encoded) % 4;
-                $b64 = $encoded . ($pad ? str_repeat('=', 4 - $pad) : '');
-                $data = json_decode(base64_decode(strtr($b64, '-_', '+/')), true);
-                if (
-                    is_array($data)
-                    && ($data['u'] ?? null) === $student->id
-                    && ($data['s'] ?? null) === $activity->id
-                    && ($data['a'] ?? null) === $row->id
-                    && (int) ($data['g'] ?? -1) === (int) $row->generation
-                ) {
-                    return true;
-                }
+        // Token và cookie kiểm tra được ngay, không cần truy vấn thêm.
+        $pending = [];
+        foreach ($claimed as $row) {
+            if ($this->unlockedByRequest($request, $student, $row)) {
+                $result[$row->session_id] = true;
+            } else {
+                $pending[$row->session_id] = $row;
             }
         }
 
-        // 3. Check if student unlocked admission via API or logged in via ExamBrowserSession
-        $hasBrowserSession = ExamBrowserSession::where('session_id', $activity->id)
-            ->where('student_id', $student->id)
-            ->where('status', 'active')
-            ->exists();
-        if ($hasBrowserSession) {
+        if ($pending) {
+            $withBrowser = ExamBrowserSession::where('student_id', $student->id)
+                ->whereIn('session_id', array_keys($pending))
+                ->where('status', 'active')
+                ->pluck('session_id');
+            foreach ($withBrowser as $sessionId) {
+                $result[$sessionId] = true;
+                unset($pending[$sessionId]);
+            }
+        }
+
+        if ($pending) {
+            $actions = [];
+            foreach ($pending as $sessionId => $row) {
+                $actions["exam_admission_unlock:{$sessionId}:{$row->id}"] = $sessionId;
+            }
+            $logged = ActivityLog::where('user_id', $student->id)
+                ->whereIn('action', array_keys($actions))
+                ->pluck('action');
+            foreach ($logged as $action) {
+                $result[$actions[$action]] = true;
+            }
+        }
+
+        return $result;
+    }
+
+    /** Mở khóa bằng token đăng nhập thi hoặc cookie đi kèm request. */
+    private function unlockedByRequest(?Request $request, User $student, ExamAdmission $row): bool
+    {
+        $token = $student->currentAccessToken();
+        if ($token && is_string($token->name) && str_starts_with($token->name, "exam:{$row->session_id}:")) {
             return true;
         }
 
-        $hasUnlockLog = ActivityLog::where('user_id', $student->id)
-            ->where('action', "exam_admission_unlock:{$activity->id}:{$row->id}")
-            ->exists();
+        $cookieToken = $request?->cookie(self::COOKIE_NAME);
+        if (!is_string($cookieToken) || !str_contains($cookieToken, '.')) {
+            return false;
+        }
 
-        return $hasUnlockLog;
+        [$encoded, $sig] = explode('.', $cookieToken, 2);
+        $expected = hash_hmac('sha256', $encoded, (string) config('app.key', 'isql-secret'));
+        if (!hash_equals($expected, $sig)) {
+            return false;
+        }
+
+        $pad = strlen($encoded) % 4;
+        $b64 = $encoded . ($pad ? str_repeat('=', 4 - $pad) : '');
+        $data = json_decode(base64_decode(strtr($b64, '-_', '+/')), true);
+
+        return is_array($data)
+            && ($data['u'] ?? null) === $student->id
+            && ($data['s'] ?? null) === $row->session_id
+            && ($data['a'] ?? null) === $row->id
+            && (int) ($data['g'] ?? -1) === (int) $row->generation;
     }
 
     protected function resolveExamination(string $examId, User $user): Examination

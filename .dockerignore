@@ -1,0 +1,19 @@
+# Chỉ dùng cho docker/prod/Dockerfile (ngữ cảnh build là thư mục này).
+.git
+**/.env
+**/.env.*
+!**/.env.example
+**/node_modules
+**/*.log
+backend/vendor
+backend/tests
+backend/storage/app/*
+backend/storage/framework/*
+backend/storage/logs/*
+backend/bootstrap/cache/*
+backend/public/uploads
+backend/scripts/loadtest_data.php
+backend/.phpunit*
+frontend/dist
+frontend/tests
+load-tests

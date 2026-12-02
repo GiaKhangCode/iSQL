@@ -2,6 +2,8 @@
 
 namespace App\Services;
 
+use App\Models\Assignment;
+use App\Models\AssignmentProblem;
 use App\Models\Problem;
 use App\Models\ProblemSqlSolution;
 use App\Models\ProblemStageExercise;
@@ -10,6 +12,7 @@ use App\Models\TestCaseScript;
 use App\Models\Topic;
 use App\Models\User;
 use App\Services\Access\AccessControlService;
+use App\Services\Access\StaffAccess;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -20,6 +23,8 @@ class ProblemService
     public function __construct(
         protected readonly ProblemWorkspaceService $workspaceService,
         protected readonly AccessControlService $access,
+        protected readonly ActivityAttemptService $attempts,
+        protected readonly StaffAccess $staff,
     ) {
     }
 
@@ -216,8 +221,8 @@ class ProblemService
         $dbDescVisible = (bool) $problem->database_description_visible;
 
         if ($context && $context !== 'Practice') {
-            $activity = \App\Models\Assignment::find($context);
-            $activityProblem = \App\Models\AssignmentProblem::where('assignment_id', $context)
+            $activity = Assignment::find($context);
+            $activityProblem = AssignmentProblem::where('assignment_id', $context)
                 ->where('problem_id', $problem->id)
                 ->first();
             if ($activityProblem) {
@@ -786,6 +791,8 @@ class ProblemService
     {
         $problem = Problem::findOrFail($id);
         $this->assertProblemAccess($problem, $user, $data['context'] ?? null);
+        $data = $this->withSubmissionTarget($problem, $data);
+
         return $this->workspaceService->runOrSubmitDql($problem, $data, $user, false);
     }
 
@@ -796,6 +803,11 @@ class ProblemService
     {
         $problem = Problem::findOrFail($id);
         $this->assertProblemAccess($problem, $user, $data['context'] ?? null);
+        $data = $this->withSubmissionTarget($problem, $data);
+        if ($activity = $this->assertMaySubmitTo($data['context'], $user)) {
+            $this->workspaceService->assertOfficialSubmissionAllowed($problem, $activity, $user);
+        }
+
         return $this->workspaceService->runOrSubmitDql($problem, $data, $user, true);
     }
 
@@ -806,6 +818,8 @@ class ProblemService
     {
         $problem = Problem::findOrFail($id);
         $this->assertProblemAccess($problem, $user, $data['context'] ?? null);
+        $data = $this->withSubmissionTarget($problem, $data);
+
         return $this->workspaceService->runProblemWorkspace($problem, $data, $user, false);
     }
 
@@ -831,8 +845,8 @@ class ProblemService
         $questionId = (string) ($data['questionId'] ?? $data['solutionId'] ?? '');
 
         if ($context && $context !== 'Practice' && !$this->hasStaffView($user)) {
-            $activity = \App\Models\Assignment::find($context);
-            $activityProblem = \App\Models\AssignmentProblem::where('assignment_id', $context)->where('problem_id', $problem->id)->first();
+            $activity = Assignment::find($context);
+            $activityProblem = AssignmentProblem::where('assignment_id', $context)->where('problem_id', $problem->id)->first();
             $selection = app(ExaminationService::class)->studentSelectionForProblem($user, $activity, $activityProblem);
             if (is_array($selection) && isset($selection['SQL']['questionIds']) && !in_array($questionId, $selection['SQL']['questionIds'], true)) {
                 abort(403, 'Câu hỏi này không thuộc đề của bạn.');
@@ -869,6 +883,9 @@ class ProblemService
     {
         $problem = Problem::findOrFail($id);
         $this->assertProblemAccess($problem, $user, $data['context'] ?? null);
+        $data = $this->withSubmissionTarget($problem, $data);
+        $this->assertMaySubmitTo($data['context'], $user);
+
         return $this->workspaceService->submitProblemWorkspace($problem, $data, $user);
     }
 
@@ -876,6 +893,9 @@ class ProblemService
     {
         $problem = Problem::findOrFail($id);
         $this->assertProblemAccess($problem, $user, $data['context'] ?? null);
+        $data = $this->withSubmissionTarget($problem, $data);
+        $this->assertMaySubmitTo($data['context'], $user);
+
         return $this->workspaceService->submitProblemWorkspaceQuestion($problem, $data, $user);
     }
 
@@ -1271,6 +1291,46 @@ class ProblemService
         return [[], $visible];
     }
 
+    /**
+     * Xác định bài làm thuộc về đâu theo `context`. `source` do client gửi chỉ được giữ khi hợp với context, nếu
+     * không thì gửi `source=Practice` kèm mã ca thi sẽ lách được mọi luật nộp bài và việc ẩn điểm.
+     */
+    private function withSubmissionTarget(Problem $problem, array $data): array
+    {
+        $context = (string) ($data['context'] ?? '');
+        if ($context === '' || $context === 'Practice') {
+            return [...$data, 'source' => 'Practice', 'context' => 'Practice'];
+        }
+
+        $activity = Assignment::find($context);
+        abort_unless($activity, 404, 'Không tìm thấy bài tập hoặc ca thi.');
+        abort_unless(
+            AssignmentProblem::where('assignment_id', $activity->id)->where('problem_id', $problem->id)->exists(),
+            403,
+            'Bài toán không thuộc bài tập hoặc ca thi này.'
+        );
+
+        $source = (string) ($data['source'] ?? '');
+        if (!in_array($source, ['Assignments', 'ExamSession', 'Assignment'], true)) {
+            $source = $activity->examination_id ? 'ExamSession' : 'Assignments';
+        }
+
+        return [...$data, 'source' => $source, 'context' => (string) $activity->id];
+    }
+
+    /** Hoạt động mà lần nộp này ghi vào (null khi luyện tập). Sinh viên phải đủ điều kiện nộp vào hoạt động đó. */
+    private function assertMaySubmitTo(string $context, User $user): ?Assignment
+    {
+        if ($context === 'Practice') {
+            return null;
+        }
+        if (!$this->staff->isStaff($user)) {
+            $this->attempts->assertMaySubmit(request(), $user, $context);
+        }
+
+        return Assignment::findOrFail($context);
+    }
+
     private function assertProblemAccess(Problem $p, User $user, ?string $context): void
     {
         $this->assertExamStarted($p, $user, $context);
@@ -1359,7 +1419,7 @@ class ProblemService
             return;
         }
 
-        $isExamSession = \App\Models\Assignment::where('id', $context)->whereNotNull('examination_id')->exists();
+        $isExamSession = Assignment::where('id', $context)->whereNotNull('examination_id')->exists();
         if (!$isExamSession) {
             return;
         }

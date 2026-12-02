@@ -9,7 +9,9 @@ Route::get('/banners/{filename}', [AssignmentController::class, 'getBanner']);
 // Authenticated assignment management
 Route::middleware(['auth:sanctum', 'active'])->group(function () {
     // Specific static routes defined before parameterised {id} routes
-    Route::post('/banners', [AssignmentController::class, 'uploadBanner']);
+    // Ảnh bìa ca thi: chỉ trình soạn kỳ thi và ca thi (khu Giáo vụ khoa) tải lên; trình soạn bài tập không có.
+    Route::post('/banners', [AssignmentController::class, 'uploadBanner'])
+        ->middleware('capability:examination.manage');
     Route::get('/students/search', [AssignmentController::class, 'searchStudents']);
     Route::get('/audience-count', [AssignmentController::class, 'audienceCount']);
     Route::post('/audience-preview', [AssignmentController::class, 'audiencePreview']);

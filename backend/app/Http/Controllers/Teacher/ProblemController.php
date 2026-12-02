@@ -4,7 +4,9 @@ namespace App\Http\Controllers\Teacher;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\ProblemRequest;
-use App\Http\Requests\RunQueryRequest;
+use App\Http\Requests\Workspace\AuthoringSqlRequest;
+use App\Http\Requests\Workspace\PracticeQueryRequest;
+use App\Http\Requests\Workspace\WorkspaceRequest;
 use App\Services\ProblemService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -53,9 +55,9 @@ class ProblemController extends Controller
         return response()->json(['message' => 'Problem deleted successfully']);
     }
 
-    public function validateSolution(Request $request): JsonResponse
+    public function validateSolution(AuthoringSqlRequest $request): JsonResponse
     {
-        $result = $this->problemService->validateSolution($request->all(), $request->user());
+        $result = $this->problemService->validateSolution($request->validated(), $request->user());
         if (($result['status'] ?? '') === 'Error') {
             return response()->json([
                 'detail'  => $result['message'] ?? 'Validation failed.',
@@ -65,9 +67,9 @@ class ProblemController extends Controller
         return response()->json($result);
     }
 
-    public function validateStage(Request $request): JsonResponse
+    public function validateStage(AuthoringSqlRequest $request): JsonResponse
     {
-        $result = $this->problemService->validateStage($request->all(), $request->user());
+        $result = $this->problemService->validateStage($request->validated(), $request->user());
         if (($result['status'] ?? '') === 'Error') {
             return response()->json([
                 'detail'  => $result['message'] ?? 'Stage validation failed.',
@@ -77,57 +79,57 @@ class ProblemController extends Controller
         return response()->json($result);
     }
 
-    public function runQuery(RunQueryRequest $request, string $id): JsonResponse
+    public function runQuery(PracticeQueryRequest $request, string $id): JsonResponse
     {
-        $result = $this->problemService->runQuery($id, $request->all(), $request->user());
+        $result = $this->problemService->runQuery($id, $request->validated(), $request->user());
         return response()->json($result);
     }
 
-    public function submit(RunQueryRequest $request, string $id): JsonResponse
+    public function submit(PracticeQueryRequest $request, string $id): JsonResponse
     {
-        $result = $this->problemService->submitQuery($id, $request->all(), $request->user());
+        $result = $this->problemService->submitQuery($id, $request->validated(), $request->user());
         return response()->json($result);
     }
 
-    public function runWorkspace(Request $request, string $id): JsonResponse
+    public function runWorkspace(WorkspaceRequest $request, string $id): JsonResponse
     {
-        $result = $this->problemService->runWorkspace($id, $request->all(), $request->user());
+        $result = $this->problemService->runWorkspace($id, $request->validated(), $request->user());
         return response()->json($result);
     }
 
-    public function questionDatabase(Request $request, string $id): JsonResponse
+    public function questionDatabase(WorkspaceRequest $request, string $id): JsonResponse
     {
-        $result = $this->problemService->getQuestionDatabase($id, $request->all(), $request->user());
+        $result = $this->problemService->getQuestionDatabase($id, $request->validated(), $request->user());
         return response()->json($result);
     }
 
-    public function expectedOutput(Request $request, string $id): JsonResponse
+    public function expectedOutput(WorkspaceRequest $request, string $id): JsonResponse
     {
-        $result = $this->problemService->getExpectedOutput($id, $request->all(), $request->user());
+        $result = $this->problemService->getExpectedOutput($id, $request->validated(), $request->user());
         return response()->json($result);
     }
 
-    public function studentDatabase(Request $request, string $id): JsonResponse
+    public function studentDatabase(WorkspaceRequest $request, string $id): JsonResponse
     {
-        $result = $this->problemService->getStudentDatabase($id, $request->all(), $request->user());
+        $result = $this->problemService->getStudentDatabase($id, $request->validated(), $request->user());
         return response()->json($result);
     }
 
-    public function resetStudentDatabase(Request $request, string $id): JsonResponse
+    public function resetStudentDatabase(WorkspaceRequest $request, string $id): JsonResponse
     {
-        $result = $this->problemService->resetStudentDatabase($id, $request->all(), $request->user());
+        $result = $this->problemService->resetStudentDatabase($id, $request->validated(), $request->user());
         return response()->json($result);
     }
 
-    public function submitWorkspace(Request $request, string $id): JsonResponse
+    public function submitWorkspace(WorkspaceRequest $request, string $id): JsonResponse
     {
-        $result = $this->problemService->submitWorkspace($id, $request->all(), $request->user());
+        $result = $this->problemService->submitWorkspace($id, $request->validated(), $request->user());
         return response()->json($result);
     }
 
-    public function submitWorkspaceQuestion(Request $request, string $id): JsonResponse
+    public function submitWorkspaceQuestion(WorkspaceRequest $request, string $id): JsonResponse
     {
-        $result = $this->problemService->submitWorkspaceQuestion($id, $request->all(), $request->user());
+        $result = $this->problemService->submitWorkspaceQuestion($id, $request->validated(), $request->user());
         return response()->json($result);
     }
 }

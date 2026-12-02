@@ -5,9 +5,10 @@ namespace App\Services;
 use App\Models\User;
 use App\Mail\ResetPasswordOtpMail;
 use App\Services\Access\AccessControlService;
+use App\Services\Concerns\PaginatesByTime;
 use App\Models\AccessRole;
 use Symfony\Component\HttpKernel\Exception\HttpException;
-use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
@@ -17,6 +18,13 @@ use Carbon\Carbon;
 
 class UserService
 {
+    use PaginatesByTime;
+
+    private const OTP_MINUTES = 15;
+    private const OTP_MAX_ATTEMPTS = 5;
+    private const OTP_WRONG = 'Mã xác thực không chính xác.';
+    private const OTP_EXHAUSTED = 'Bạn đã nhập sai quá nhiều lần. Vui lòng yêu cầu mã mới.';
+
     public function __construct(private readonly AccessControlService $access)
     {
     }
@@ -44,65 +52,159 @@ class UserService
         return $user;
     }
 
-    public function sendPasswordResetOtp(string $email): string
+    /**
+     * Tạo mã mới và gửi qua email. Mã chỉ lưu dạng băm, không trả về cho nơi gọi và không ghi log.
+     *
+     * Email không thuộc tài khoản nào vẫn được tạo bản ghi như thường, chỉ không gửi thư: ba bước quên mật khẩu
+     * trả lời giống hệt nhau nên không dò được email nào có thật. Thư gửi sau khi đã trả response để thời gian
+     * chờ SMTP (hoặc lỗi gửi thư) cũng không làm lộ điều đó.
+     */
+    public function sendPasswordResetOtp(string $email): void
     {
         $user = User::where('email', $email)->first();
         $otp = (string) random_int(100000, 999999);
+        $hash = Hash::make($otp);
 
-        DB::table('password_reset_tokens')->where('email', $email)->delete();
+        DB::transaction(function () use ($email, $hash) {
+            DB::table('password_reset_tokens')->where('email', $email)->delete();
 
-        DB::table('password_reset_tokens')->insert([
-            'email'      => $email,
-            'token'      => $otp,
-            'created_at' => Carbon::now(),
-            'expires_at' => Carbon::now()->addMinutes(15),
-        ]);
+            DB::table('password_reset_tokens')->insert([
+                'email'      => $email,
+                'token'      => $hash,
+                'attempts'   => 0,
+                'created_at' => Carbon::now(),
+                'expires_at' => Carbon::now()->addMinutes(self::OTP_MINUTES),
+            ]);
+        });
 
-        Log::info("Password reset OTP for {$email}: {$otp}");
-        Mail::to($email)->send(new ResetPasswordOtpMail($otp, $user?->name));
+        if (!$user) {
+            return;
+        }
 
-        return $otp;
+        $name = $user->name;
+        dispatch(static function () use ($email, $otp, $name) {
+            try {
+                Mail::to($email)->send(new ResetPasswordOtpMail($otp, $name));
+            } catch (\Throwable $e) {
+                $reason = preg_replace('/\d{6}/', '******', $e->getMessage());
+                Log::error('Lỗi khi gửi email OTP: ' . get_class($e) . ': ' . $reason);
+            }
+        })->afterResponse();
     }
 
+    /**
+     * Kiểm tra mã, sai quá OTP_MAX_ATTEMPTS lần thì hủy mã.
+     *
+     * Mỗi lần thử giữ trước một lượt bằng một câu UPDATE có điều kiện, nên gửi nhiều request song song cũng không
+     * đoán được quá số lượt cho phép. Đoán đúng thì trả lại lượt (còn bước đặt mật khẩu kiểm tra lại cùng mã).
+     */
     public function verifyOtp(string $email, string $otp): bool
     {
-        $record = DB::table('password_reset_tokens')
-            ->where('email', $email)
-            ->where('token', $otp)
-            ->first();
+        $query = fn () => DB::table('password_reset_tokens')->where('email', $email);
 
-        if (!$record) {
-            throw new \Exception('Mã xác thực không chính xác.', 400);
+        $record = $query()->first();
+        abort_unless($record, 400, self::OTP_WRONG);
+
+        $claimed = $query()->where('attempts', '<', self::OTP_MAX_ATTEMPTS)->increment('attempts');
+        abort_unless($claimed, 400, self::OTP_EXHAUSTED);
+
+        if (!Hash::check($otp, $record->token)) {
+            if ((int) $query()->value('attempts') >= self::OTP_MAX_ATTEMPTS) {
+                $query()->delete();
+                abort(400, self::OTP_EXHAUSTED);
+            }
+            abort(400, self::OTP_WRONG);
         }
 
-        if (Carbon::parse($record->expires_at)->isPast()) {
-            throw new \Exception('Mã xác thực đã hết hạn. Vui lòng yêu cầu mã mới.', 400);
-        }
+        $query()->decrement('attempts');
+        abort_if(Carbon::parse($record->expires_at)->isPast(), 400, 'Mã xác thực đã hết hạn. Vui lòng yêu cầu mã mới.');
 
         return true;
     }
 
+    /** Đổi mật khẩu bằng mã: mã dùng một lần, mọi phiên đăng nhập cũ bị thu hồi. */
     public function resetPassword(string $email, string $otp, string $newPassword): void
     {
         $this->verifyOtp($email, $otp);
 
-        $user = User::where('email', $email)->first();
-        if (!$user) {
-            throw new \Exception('Không tìm thấy tài khoản người dùng.', 404);
-        }
+        DB::transaction(function () use ($email, $newPassword) {
+            // Hai request cùng mã: chỉ request xóa được bản ghi mới đổi mật khẩu.
+            $used = DB::table('password_reset_tokens')->where('email', $email)->delete();
+            abort_unless($used, 400, self::OTP_WRONG);
 
-        $user->hashed_password = Hash::make($newPassword);
-        $user->save();
+            $user = User::where('email', $email)->first();
+            abort_unless($user, 404, 'Không tìm thấy tài khoản người dùng.');
 
-        DB::table('password_reset_tokens')->where('email', $email)->delete();
+            $user->hashed_password = Hash::make($newPassword);
+            $user->save();
+            $user->tokens()->delete();
+        });
     }
 
     /**
-     * Get all users ordered by creation date
+     * Một trang tài khoản. Lọc, tìm, sắp theo ngày tạo và cắt trang đều làm trong SQL.
+     *
+     * $filters: page, perPage, order, search (mọi từ phải khớp mã, tên hoặc email), role (id vai trò),
+     * status, accountType, dateFrom / dateTo (ngày tạo), focus (email: trả về trang chứa tài khoản đó).
+     *
+     * @return array{data: array<int, array<string, mixed>>, total: int, page: int, perPage: int}
      */
-    public function getAllUsers(): Collection
+    public function paginateUsers(array $filters): array
     {
-        return User::with('accessRoles')->orderBy('created_at', 'desc')->get();
+        $query = User::with('accessRoles');
+
+        $terms = preg_split('/\s+/u', trim((string) ($filters['search'] ?? '')), -1, PREG_SPLIT_NO_EMPTY);
+        foreach ($terms as $term) {
+            $query->where(function (Builder $q) use ($term) {
+                foreach (['id', 'name', 'email'] as $column) {
+                    $this->orWhereContains($q, $column, $term);
+                }
+            });
+        }
+
+        if ($role = $filters['role'] ?? null) {
+            $query->whereHas('accessRoles', fn (Builder $q) => $q->where('access_roles.id', $role));
+        }
+        if ($status = $filters['status'] ?? null) {
+            $query->where('status', $status);
+        }
+        if ($accountType = $filters['accountType'] ?? null) {
+            $query->where('account_type', $accountType);
+        }
+        $this->whereVietnamDays($query, 'created_at', $filters['dateFrom'] ?? null, $filters['dateTo'] ?? null);
+
+        $page = $this->paginateByTime($query, 'created_at', $filters, 'email');
+
+        return [
+            'data'    => $page['items']->map(fn (User $user) => $this->formatUserResponse($user))->values()->all(),
+            'total'   => $page['total'],
+            'page'    => $page['page'],
+            'perPage' => $page['perPage'],
+        ];
+    }
+
+    /** Toàn bộ tài khoản dạng CSV (nút "Xuất CSV"), mới nhất trước. */
+    public function exportCsv(): string
+    {
+        $handle = fopen('php://temp', 'r+');
+        fputcsv($handle, ['Name', 'Email', 'Account type', 'Roles', 'Status'], ',', '"', '');
+
+        $users = User::with('accessRoles')->orderByDesc('created_at')->orderByDesc('id')->lazy(500);
+        foreach ($users as $user) {
+            fputcsv($handle, [
+                $user->name,
+                $user->email,
+                $user->account_type,
+                implode('; ', array_column($user->roleSummaries(), 'name')),
+                $user->status ?? 'Active',
+            ], ',', '"', '');
+        }
+
+        rewind($handle);
+        $csv = (string) stream_get_contents($handle);
+        fclose($handle);
+
+        return $csv;
     }
 
     /**

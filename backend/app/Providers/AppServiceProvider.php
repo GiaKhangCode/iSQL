@@ -17,6 +17,9 @@ class AppServiceProvider extends ServiceProvider
     {
         // Scoped: bộ nhớ đệm quyền sống trong một request/job, không rò sang request sau (queue worker).
         $this->app->scoped(\App\Services\Access\AccessControlService::class);
+
+        // Kết nối sandbox SQL Server luôn có thời gian chờ truy vấn và chờ khóa.
+        $this->app->bind('db.connector.sqlsrv', \App\Database\SandboxSqlServerConnector::class);
     }
 
     /**
@@ -36,5 +39,33 @@ class AppServiceProvider extends ServiceProvider
                     'detail'  => 'Bạn đăng nhập sai quá nhiều lần. Vui lòng thử lại sau ít phút.',
                 ], 429));
         });
+
+        // Quên mật khẩu: giới hạn theo email để không dò được mã và không dội thư vào hộp thư người khác;
+        // thêm trần theo IP (đủ rộng cho cả phòng máy dùng chung một IP) để không quét hàng loạt email.
+        $otpLimits = fn (int $perEmail, int $perIp) => function (Request $request) use ($perEmail, $perIp) {
+            $email = Str::lower(trim((string) $request->input('email')));
+            $tooMany = fn () => response()->json([
+                'message' => 'Too Many Attempts.',
+                'detail'  => 'Bạn thao tác quá nhiều lần. Vui lòng thử lại sau ít phút.',
+            ], 429);
+
+            return [
+                Limit::perMinutes(15, $perEmail)->by('email|' . $email)->response($tooMany),
+                Limit::perMinutes(15, $perIp)->by('ip|' . $request->ip())->response($tooMany),
+            ];
+        };
+
+        RateLimiter::for('otp-send', $otpLimits(3, 60));
+        RateLimiter::for('otp-check', $otpLimits(10, 200));
+
+        // Chạy SQL: giới hạn theo từng người dùng (không theo IP, để cả lớp dùng chung IP không chặn nhau).
+        foreach (['sandbox-run' => 60, 'sandbox-read' => 120, 'sandbox-author' => 200] as $name => $perMinute) {
+            RateLimiter::for($name, fn (Request $request) => Limit::perMinute($perMinute)
+                ->by((string) ($request->user()?->getAuthIdentifier() ?? $request->ip()))
+                ->response(fn () => response()->json([
+                    'message' => 'Too Many Attempts.',
+                    'detail'  => 'Bạn chạy quá nhiều lần trong một phút. Vui lòng chờ một chút rồi thử lại.',
+                ], 429)));
+        }
     }
 }

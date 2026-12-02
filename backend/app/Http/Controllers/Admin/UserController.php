@@ -9,6 +9,7 @@ use App\Models\User;
 use App\Services\UserService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -22,11 +23,39 @@ class UserController extends Controller
         $this->userService = $userService;
     }
 
-    public function index(): JsonResponse
+    public function index(Request $request): JsonResponse
     {
-        $users = $this->userService->getAllUsers();
-        $formatted = $users->map(fn ($u) => $this->userService->formatUserResponse($u));
-        return response()->json($formatted);
+        $input = $request->validate([
+            'page'         => ['nullable', 'integer', 'min:1'],
+            'per_page'     => ['nullable', 'integer', 'min:1'],
+            'order'        => ['nullable', 'in:asc,desc'],
+            'search'       => ['nullable', 'string', 'max:255'],
+            'role'         => ['nullable', 'string'],
+            'status'       => ['nullable', 'in:Active,Inactive'],
+            'account_type' => ['nullable', Rule::in(User::ACCOUNT_TYPES)],
+            'date_from'    => ['nullable', 'date_format:Y-m-d'],
+            'date_to'      => ['nullable', 'date_format:Y-m-d'],
+            'focus'        => ['nullable', 'string'],
+        ]);
+
+        return response()->json($this->userService->paginateUsers([
+            'page'        => $input['page'] ?? null,
+            'perPage'     => $input['per_page'] ?? null,
+            'order'       => $input['order'] ?? null,
+            'search'      => $input['search'] ?? null,
+            'role'        => $input['role'] ?? null,
+            'status'      => $input['status'] ?? null,
+            'accountType' => $input['account_type'] ?? null,
+            'dateFrom'    => $input['date_from'] ?? null,
+            'dateTo'      => $input['date_to'] ?? null,
+            'focus'       => $input['focus'] ?? null,
+        ]));
+    }
+
+    /** GET /api/admin/users/export: toàn bộ tài khoản dạng CSV. */
+    public function export(): Response
+    {
+        return response($this->userService->exportCsv(), 200, ['Content-Type' => 'text/csv; charset=UTF-8']);
     }
 
     /** GET /api/admin/users/role-options: vai trò chọn được khi tạo tài khoản. */

@@ -4,7 +4,6 @@ namespace App\Services;
 
 use App\Models\Notification;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
@@ -19,6 +18,10 @@ class NotificationService
 {
     /** Số dòng tối đa cho mỗi câu INSERT khi tạo hàng loạt. */
     private const INSERT_CHUNK_SIZE = 500;
+
+    /** Số thông báo mỗi lần tải. */
+    private const DEFAULT_LIMIT = 20;
+    private const MAX_LIMIT = 100;
 
     /**
      * Query gốc, luôn giới hạn theo chủ sở hữu. Mọi hàm bên dưới đều đi qua đây
@@ -121,15 +124,23 @@ class NotificationService
     }
 
     /**
-     * Danh sách thông báo của user, mới nhất trước.
+     * Một đoạn thông báo của user, mới nhất trước. Phân trang bằng con trỏ để thông báo mới đến hay bị xóa
+     * giữa hai lần tải không làm lặp hoặc sót dòng.
      *
-     * @return Collection<int, Notification>
+     * @return array{data: array<int, Notification>, nextCursor: string|null, unreadCount: int}
      */
-    public function listForUser(string $userId): Collection
+    public function listForUser(string $userId, ?int $limit = null, ?string $cursor = null): array
     {
-        return $this->forUser($userId)
-            ->orderBy('created_at', 'desc')
-            ->get();
+        $page = $this->forUser($userId)
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
+            ->cursorPaginate(max(1, min(self::MAX_LIMIT, $limit ?? self::DEFAULT_LIMIT)), ['*'], 'cursor', $cursor);
+
+        return [
+            'data'        => $page->items(),
+            'nextCursor'  => $page->nextCursor()?->encode(),
+            'unreadCount' => $this->unreadCount($userId),
+        ];
     }
 
     /**
