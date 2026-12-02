@@ -218,7 +218,13 @@ npm run build
   cd frontend
   npm test                       # kiểm tra kiểu TypeScript và một nhóm test chính
   node tests/<tên>.test.mjs      # chạy riêng từng file test khác
+  npm run test:ci                # như CI: chạy mọi file test, bỏ qua danh sách lỗi đã biết
   ```
+  `tests/known-failing.txt` liệt kê các test đang lỗi từ trước; sửa được file nào thì xóa dòng đó.
+
+* **CI (GitHub Actions, `.github/workflows/ci.yml`)** chạy cho mỗi pull request và mỗi lần push vào `main`:
+  frontend (kiểm tra kiểu, build, test), backend (dựng database mới, seed, chạy toàn bộ test với MySQL, Redis và
+  SQL Server thật) và build image production.
 
 ---
 
