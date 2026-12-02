@@ -187,12 +187,12 @@ class ExamLoginService
         ];
     }
 
-    /** Dựng phản hồi JSON từ kết quả đăng nhập, kèm các cookie (HttpOnly, SameSite=Lax, 8 giờ). */
+    /** Dựng phản hồi JSON từ kết quả đăng nhập, kèm các cookie (HttpOnly, SameSite=Lax, Secure theo SESSION_SECURE_COOKIE, 8 giờ). */
     public function toResponse(array $login): JsonResponse
     {
         $response = response()->json($login['body']);
         foreach ($login['cookies'] as $name => $value) {
-            $response->withCookie(cookie($name, $value, self::COOKIE_MINUTES, '/', null, false, true, false, 'Lax'));
+            $response->withCookie(cookie($name, $value, self::COOKIE_MINUTES, '/', null, (bool) config('session.secure'), true, false, 'Lax'));
         }
 
         return $response;

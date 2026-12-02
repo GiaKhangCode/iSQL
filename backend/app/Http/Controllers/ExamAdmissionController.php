@@ -96,7 +96,7 @@ class ExamAdmissionController extends Controller
                 480,
                 '/',
                 null,
-                false,
+                (bool) config('session.secure'),
                 true,
                 false,
                 'Lax'
