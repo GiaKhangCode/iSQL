@@ -21,7 +21,13 @@ export function WorkspacePaneTabs({ value, onChange, prefix }: { value: Workspac
     // the pill directly; only selecting another tab gets the spring animation.
     node.dataset.ready = animate && measured.current ? "true" : "false";
     measured.current = true;
-    setIndicator(previous => previous.x === active.offsetLeft && previous.width === active.offsetWidth ? previous : { x: active.offsetLeft, width: active.offsetWidth });
+    // Đo bằng số lẻ (getBoundingClientRect): offsetLeft/offsetWidth làm tròn thành số nguyên, nên ở một số độ rộng
+    // gạch chân của tab cuối vượt mép phải vài phần pixel và làm hàng tab tràn ngang.
+    const box = node.getBoundingClientRect();
+    const rect = active.getBoundingClientRect();
+    const x = rect.left - box.left - node.clientLeft;
+    const width = rect.width;
+    setIndicator(previous => previous.x === x && previous.width === width ? previous : { x, width });
   }
   useLayoutEffect(() => { measure(true); }, [value, tr]);
   useLayoutEffect(() => {
