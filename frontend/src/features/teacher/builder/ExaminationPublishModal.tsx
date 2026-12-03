@@ -125,12 +125,12 @@ export function ExaminationPublishModal({
     );
   }
 
+  const [confirmingEmpty, setConfirmingEmpty] = useState(false);
+
   function handleConfirmClick() {
     if (hasEmptySessions) {
-      const confirmed = window.confirm(
-        `Còn ${emptySessions.length} ca thi chưa có bài thi nào. Bạn có chắc chắn muốn công bố kỳ thi không?`
-      );
-      if (!confirmed) return;
+      setConfirmingEmpty(true);
+      return;
     }
     onConfirmPublish?.();
   }
@@ -232,6 +232,7 @@ export function ExaminationPublishModal({
   }
 
   return (
+    <>
     <Dialog
       title={isAlreadyPublished ? `Kỳ thi đã công bố: ${examinationTitle || "Kỳ thi"}` : "Xác nhận công bố kỳ thi"}
       onClose={onClose}
@@ -559,6 +560,14 @@ export function ExaminationPublishModal({
         </div>
       </div>
     </Dialog>
+    {confirmingEmpty && <Dialog title="Còn ca thi chưa có đề" className="publish-issues-dialog" onClose={() => setConfirmingEmpty(false)}>
+      <p>Còn {emptySessions.length} ca thi chưa có bài thi nào. Bạn có chắc chắn muốn công bố kỳ thi không?</p>
+      <div className="dialog-actions">
+        <button type="button" className="button" onClick={() => setConfirmingEmpty(false)}>Hủy</button>
+        <button type="button" className="button primary" onClick={() => { setConfirmingEmpty(false); onConfirmPublish?.(); }}>Công bố</button>
+      </div>
+    </Dialog>}
+    </>
   );
 }
 

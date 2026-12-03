@@ -1,3 +1,4 @@
+import { confirmAction } from "@/shared/ui/confirm";
 import { useState, useEffect, useRef, useMemo } from "react";
 import { Plus, X, Settings, Settings2, Calendar, Clock, ArrowUp, ArrowDown, Trash2, CircleHelp, AlertTriangle, ChevronDown } from "lucide-react";
 import { BuilderSelectedQuestions, selectedQuestions } from "@/features/teacher/builder/BuilderSelectedQuestions";
@@ -476,8 +477,8 @@ export function ExaminationSessionPlanner({
     setDeleteConfirmDate(null);
   }
 
-  function removeSingleSession(slot: ExamSessionPlan) {
-    if (!window.confirm(`Bạn có chắc chắn muốn xóa Ca ${slot.sessionNumber || slot.index} (${slot.starts} - ${slot.ends})?`)) {
+  async function removeSingleSession(slot: ExamSessionPlan) {
+    if (!(await confirmAction({ title: "Xác nhận xóa ca thi", message: `Bạn có chắc chắn muốn xóa Ca ${slot.sessionNumber || slot.index} (${slot.starts} - ${slot.ends})?`, confirmLabel: "Xóa ca này", danger: true }))) {
       return;
     }
     const remaining = value.sessions.filter(s => s !== slot);
@@ -637,13 +638,13 @@ export function ExaminationSessionPlanner({
               data-tooltip={
                 errorTarget?.sessionIndex === currentSession?.index &&
                 (!errorTarget?.field || errorTarget?.field === "session")
-                  ? errorTarget.message
+                  ? t(errorTarget.message)
                   : undefined
               }
               title={
                 errorTarget?.sessionIndex === currentSession?.index &&
                 (!errorTarget?.field || errorTarget?.field === "session")
-                  ? errorTarget.message
+                  ? t(errorTarget.message)
                   : undefined
               }
             >
@@ -657,8 +658,8 @@ export function ExaminationSessionPlanner({
                     <div
                       key={slot.index}
                       data-session-index={slot.index}
-                      data-tooltip={isError ? errorTarget.message : undefined}
-                      title={isError ? errorTarget.message : undefined}
+                      data-tooltip={isError ? t(errorTarget.message) : undefined}
+                      title={isError ? t(errorTarget.message) : undefined}
                       className={`examination-slot-tab${isActive ? " is-active" : ""}${isError ? " has-error" : ""}`}
                     >
                       <button
@@ -713,12 +714,12 @@ export function ExaminationSessionPlanner({
                   }`}
                   data-tooltip={
                     errorTarget?.sessionIndex === currentSession?.index && errorTarget?.field === "times"
-                      ? errorTarget.message
+                      ? t(errorTarget.message)
                       : undefined
                   }
                   title={
                     errorTarget?.sessionIndex === currentSession?.index && errorTarget?.field === "times"
-                      ? errorTarget.message
+                      ? t(errorTarget.message)
                       : undefined
                   }
                 >
@@ -752,7 +753,7 @@ export function ExaminationSessionPlanner({
                 {errorTarget?.sessionIndex === currentSession?.index && errorTarget?.field === "classes" && (
                   <div className="examination-section-error-badge" role="alert">
                     <AlertTriangle size={14} aria-hidden="true" />
-                    <span>{errorTarget.message}</span>
+                    <span>{t(errorTarget.message)}</span>
                     <button
                       type="button"
                       className="examination-error-dismiss"
@@ -796,7 +797,7 @@ export function ExaminationSessionPlanner({
                         ? errorTarget?.conflictStudents?.flatMap(s => [s.id, s.student_id, s.email.split("@")[0]].filter(Boolean) as string[])
                         : undefined
                     }
-                    conflictNotice={errorTarget?.message}
+                    conflictNotice={errorTarget?.message ? t(errorTarget.message) : undefined}
                     selectedIndividualsPanel={
                       <div className="teacher-selected-class-list">
                         {(currentSession.studentEmails || []).map(email => {
@@ -853,7 +854,7 @@ export function ExaminationSessionPlanner({
                 {errorTarget?.sessionIndex === currentSession?.index && errorTarget?.field === "proctors" && (
                   <div className="examination-section-error-badge" role="alert">
                     <AlertTriangle size={14} aria-hidden="true" />
-                    <span>{errorTarget.message}</span>
+                    <span>{t(errorTarget.message)}</span>
                     <button type="button" className="examination-error-dismiss" aria-label={t("Dismiss notification")} onClick={() => onClearError?.()}>
                       <X size={12} />
                     </button>

@@ -1,3 +1,4 @@
+import { confirmAction } from "@/shared/ui/confirm";
 import { useEffect, useState } from "react";
 import { ChevronDown, Play, Plus, Trash2, X } from "lucide-react";
 import { TranslatedText } from "@/shared/ui/TranslatedText";
@@ -102,9 +103,9 @@ export function TeacherStageExercises({ part, exercise, schema, datasets, onChan
           />}
           actions={!readOnly && exercise.questions.length > 1 && <button type="button" className="icon-button" disabled={run?.running}
               aria-label={`${tr("Delete")}: ${tr("Question")} ${index + 1}`} title={tr("Delete question")}
-              onClick={() => {
+              onClick={async () => {
                 if ((question.answer.trim() || question.description.trim() || question.setupDdl?.trim() || question.setupDml?.trim())
-                  && !window.confirm(tr("Delete this question and its reference answer?"))) return;
+                  && !(await confirmAction({ title: tr("Delete question"), message: tr("Delete this question and its reference answer?"), confirmLabel: tr("Delete"), danger: true }))) return;
                 onChange({ questions: exercise.questions.filter(item => item.id !== question.id) });
               }}><Trash2 size={15} /></button>}>
 

@@ -1,3 +1,4 @@
+import { confirmAction } from "@/shared/ui/confirm";
 import { Select } from "@/shared/ui/Select";
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, Play, Trash2 } from "lucide-react";
@@ -135,8 +136,8 @@ export function TeacherSqlSolutions({ solutions, schema, datasets, onChange,
           onDifficultyChange={diff => change(solution.id, { difficulty: diff })}
           onCategoryChange={cat => change(solution.id, { category: cat })}
         />}
-        actions={!readOnly && solutions.length > 1 && <button type="button" className="icon-button" disabled={run?.running} aria-label={tr("Delete solution {value0}", { value0: index + 1 })} title={tr("Delete") } onClick={() => {
-              if ((solution.query.trim() || solution.description?.trim()) && !window.confirm(tr("Delete this solution and its question?"))) return;
+        actions={!readOnly && solutions.length > 1 && <button type="button" className="icon-button" disabled={run?.running} aria-label={tr("Delete solution {value0}", { value0: index + 1 })} title={tr("Delete") } onClick={async () => {
+              if ((solution.query.trim() || solution.description?.trim()) && !(await confirmAction({ title: tr("Delete"), message: tr("Delete this solution and its question?"), confirmLabel: tr("Delete"), danger: true }))) return;
               onChange(solutions.filter(item => item.id !== solution.id));
             }}><Trash2 size={15} /></button>}>
 

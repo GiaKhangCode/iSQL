@@ -818,12 +818,19 @@ fieldset.teacher-exam-session-schedule-fields { min-width:0; border:0; padding:0
 }
 
 .examination-confirm-modal {
-  max-width: 300px;
+  max-width: 540px;
 }
 
+.examination-confirm-modal .examination-modal-header { padding: 20px 24px; }
+.examination-confirm-modal .examination-modal-header h3 { font-size: 19px; gap: 10px; }
+.examination-confirm-modal .examination-modal-header h3 svg { width: 20px; height: 20px; }
+.examination-confirm-modal .examination-modal-body { padding: 22px 24px; }
+.examination-confirm-modal .examination-modal-footer { gap: 12px; padding: 16px 24px; }
+.examination-confirm-modal .examination-modal-footer .button { height: 40px; min-height: 40px; padding: 0 20px; font-size: 14px; }
+
 .examination-confirm-modal p {
-  font-size: 10.5px;
-  line-height: 1.4;
+  font-size: 14px;
+  line-height: 1.65;
   margin: 0;
 }
 
@@ -1166,3 +1173,8 @@ input.has-error {
     grid-template-columns: 1fr;
   }
 }
+
+/* Tab ca thi đang báo lỗi: giờ thi phải đọc được trên nền đỏ nhạt (kể cả tab đang chọn). */
+.examination-slot-tab.has-error .examination-slot-tab-time,
+.examination-slot-tab.has-error .examination-slot-tab-remove { color: var(--danger, #ef4444) !important; }
+.examination-context-item { white-space: nowrap; }

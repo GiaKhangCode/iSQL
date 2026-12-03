@@ -1,3 +1,4 @@
+import { ConfirmHost } from "@/shared/ui/confirm";
 import type { ReactNode } from "react";
 import { AuthProvider } from "@/app/providers/AuthContext";
 import { ThemeProvider } from "@/app/providers/ThemeContext";
@@ -9,7 +10,7 @@ export function AppProviders({ children }: { children: ReactNode }) {
     <ThemeProvider>
       <AuthProvider>
         <LanguageProvider>
-          <ToastProvider>{children}</ToastProvider>
+          <ToastProvider>{children}<ConfirmHost /></ToastProvider>
         </LanguageProvider>
       </AuthProvider>
     </ThemeProvider>

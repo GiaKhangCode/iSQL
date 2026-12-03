@@ -1,3 +1,4 @@
+import { confirmAction } from "@/shared/ui/confirm";
 import { useState } from "react";
 import { Plus, Table2, Trash2 } from "lucide-react";
 import { TranslatedText } from "@/shared/ui/TranslatedText";
@@ -32,8 +33,8 @@ export function DatasetsPanel({ variant, datasets, onEdit, onAdd, onRemove, show
     setPreviewIndex(current => current === index ? null : index);
   }
 
-  function remove(index: number) {
-    if (datasets[index]?.sql.trim() && !window.confirm(tr("Dataset {value0} contains SQL data. Delete it?", { value0: index + 1 }))) return;
+  async function remove(index: number) {
+    if (datasets[index]?.sql.trim() && !(await confirmAction({ title: tr("Delete"), message: tr("Dataset {value0} contains SQL data. Delete it?", { value0: index + 1 }), confirmLabel: tr("Delete"), danger: true }))) return;
     setPreviewIndex(current => current === index ? null : current !== null && current > index ? current - 1 : current);
     onRemove(index);
   }
