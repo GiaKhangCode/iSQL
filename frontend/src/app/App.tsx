@@ -11,7 +11,8 @@ import { TranslatedText } from "@/shared/ui/TranslatedText";
 import { useLanguage } from "@/shared/context/LanguageContext";
 import { AssignmentWorkPage } from "@/features/student/AssignmentWorkPage";
 import { lazy, Suspense, useEffect } from "react";
-import { APP_NAME } from "@/data/models";
+import { APP_NAME, LANDING_TITLE } from "@/data/models";
+import { LandingPage } from "@/features/landing/LandingPage";
 import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "@/app/providers/AuthContext";
 import { AdminShell, OfficeShell, Shell, TeacherShell } from "@/app/shells/Shells";
@@ -70,12 +71,13 @@ import {
 import { ExerciseTagsPage } from "@/features/teacher/ExerciseTagsPage";
 export function App() {
   const { t } = useLanguage();
-  useEffect(() => {
-    document.title = APP_NAME;
-  }, []);
   const { session } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
+  const onLanding = !session && location.pathname === "/";
+  useEffect(() => {
+    document.title = onLanding ? LANDING_TITLE : APP_NAME;
+  }, [onLanding]);
   useEffect(() => {
     if (!session?.examSessionId) return;
     let active = true;
@@ -113,7 +115,7 @@ export function App() {
       <Routes>
         <Route
           path="/"
-          element={<HomeRedirect />}
+          element={session ? <HomeRedirect /> : <LandingPage />}
         />
         <Route path="/exam-login" element={<ExamLoginPage/>}/>
         <Route path="/extra" element={<ExtraHome/>}/>

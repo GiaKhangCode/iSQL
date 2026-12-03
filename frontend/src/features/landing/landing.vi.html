@@ -1,0 +1,77 @@
+<div class="landing" lang="vi">
+  <div class="lp-hero">
+    <header class="lp-top">
+      <a class="lp-brand" href="/"><img src="/favicon.svg" width="28" height="28" alt="" />iSQL</a>
+      <span data-lp-prefs></span>
+    </header>
+
+    <section class="lp-intro">
+      <h1>iSQL – Luyện tập và thi <span class="lp-accent">thực hành SQL trực tuyến</span></h1>
+      <p>iSQL là nơi sinh viên môn Cơ sở dữ liệu (IT004) tại Trường Đại học Công nghệ Thông tin – ĐHQG-HCM làm bài thực hành SQL ngay trên trình duyệt. Lệnh của bạn chạy trên SQL Server, kết quả hiện ngay bên dưới và được so với đáp án của giảng viên. Giảng viên dùng cùng hệ thống để giao bài tập, tổ chức thi và chấm bài.</p>
+      <div class="lp-actions">
+        <a class="lp-btn lp-btn-main" href="/login">Đăng nhập để làm bài</a>
+        <a class="lp-btn" href="/login">Vào ca thi</a>
+      </div>
+    </section>
+  </div>
+
+  <main id="main-content">
+    <section class="lp-feature" aria-labelledby="lp-f-run">
+      <div class="lp-feature-text">
+        <p class="lp-eyebrow">Trình soạn lệnh</p>
+        <h2 id="lp-f-run">Viết lệnh, thấy kết quả ngay</h2>
+        <p>Câu lệnh được thực thi trực tiếp trên SQL Server mà không yêu cầu cài đặt phần mềm. Kết quả truy vấn hoặc thông báo lỗi hiển thị ngay dưới khung soạn thảo, giúp người học kiểm tra và điều chỉnh bài làm.</p>
+      </div>
+      <div class="lp-code" aria-label="Ví dụ một câu truy vấn và kết quả">
+        <pre><code><span class="k">SELECT</span> hd.SOHD, hd.TRIGIA
+<span class="k">FROM</span> HOADON hd
+<span class="k">JOIN</span> NHANVIEN nv <span class="k">ON</span> nv.MANV = hd.MANV
+<span class="k">WHERE</span> nv.HOTEN = <span class="s">'Nguyen Van B'</span>
+  <span class="k">AND</span> hd.NGHD &gt;= <span class="s">'20061028'</span> <span class="k">AND</span> hd.NGHD &lt; <span class="s">'20061029'</span>
+<span class="k">ORDER BY</span> hd.SOHD;</code></pre>
+        <table>
+          <thead><tr><th>SOHD</th><th>TRIGIA</th></tr></thead>
+          <tbody><tr><td>1007</td><td>510000.0000</td></tr><tr><td>1008</td><td>440000.0000</td></tr></tbody>
+        </table>
+        <p class="lp-code-foot">2 dòng · 9 ms</p>
+      </div>
+    </section>
+
+    <section class="lp-feature lp-feature-flip" aria-labelledby="lp-f-check">
+      <div class="lp-feature-text">
+        <p class="lp-eyebrow">Kết quả mong đợi</p>
+        <h2 id="lp-f-check">Biết mình đúng chưa trước khi nộp</h2>
+        <p>Mỗi câu hỏi cung cấp kết quả mong đợi để sinh viên đối chiếu trong quá trình làm bài. Khi nộp, bài làm được so sánh với đáp án của giảng viên và chấm điểm tự động.</p>
+      </div>
+      <div class="lp-compare" aria-hidden="true">
+        <div><p>Kết quả của bạn</p><table><tr><th>SOHD</th><th>TRIGIA</th></tr><tr><td>1007</td><td>510000</td></tr><tr><td>1008</td><td>440000</td></tr></table></div>
+        <div><p>Kết quả mong đợi</p><table><tr><th>SOHD</th><th>TRIGIA</th></tr><tr><td>1007</td><td>510000</td></tr><tr><td>1008</td><td>440000</td></tr></table></div>
+        <span class="lp-match">Khớp</span>
+      </div>
+    </section>
+
+    <section class="lp-block" aria-labelledby="lp-teachers">
+      <p class="lp-eyebrow">Cho giảng viên và giáo vụ</p>
+      <h2 id="lp-teachers">Một hệ thống cho cả lớp học và kỳ thi</h2>
+      <ol class="lp-steps">
+        <li><h3>Giao bài cho lớp</h3><p>Chọn câu từ thư viện đề, đặt hạn nộp và theo dõi bài của từng sinh viên.</p></li>
+        <li><h3>Tổ chức ca thi</h3><p>Mỗi ca thi có tài khoản riêng, nhiều mã đề, giám sát sinh viên ngay trong ca.</p></li>
+        <li><h3>Chấm bài và phúc khảo</h3><p>Điểm tự động có sẵn, giảng viên xem lại từng bài và chốt điểm, giáo vụ giao người phúc khảo khi có yêu cầu.</p></li>
+      </ol>
+    </section>
+
+    <section class="lp-cta" aria-labelledby="lp-cta">
+      <h2 id="lp-cta">Vào làm bài thôi</h2>
+      <p>Tài khoản do trường tạo theo danh sách lớp. Chưa có tài khoản hoặc quên mật khẩu, hãy báo giảng viên phụ trách lớp.</p>
+      <div class="lp-actions">
+        <a class="lp-btn lp-btn-main" href="/login">Đăng nhập</a>
+        <a class="lp-btn" href="/login">Vào ca thi</a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="lp-foot">
+    <span>iSQL · isql.io.vn</span>
+    <span>Hệ thống thực hành Cơ sở dữ liệu</span>
+  </footer>
+</div>

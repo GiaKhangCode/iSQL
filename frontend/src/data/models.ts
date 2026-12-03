@@ -3,6 +3,8 @@ import type { DataTable, WorkspacePart } from "@/shared/types/domain";
 export type { DataTable, WorkspacePart } from "@/shared/types/domain";
 
 export const APP_NAME = "iSQL";
+/** Tiêu đề trang giới thiệu công khai; trùng với HOME_TITLE trong vite.config.ts. */
+export const LANDING_TITLE = "iSQL – Luyện tập và thi thực hành SQL trực tuyến | UIT";
 
 export type Progress = "Solved" | "In progress" | "Not started";
 export type Verdict =

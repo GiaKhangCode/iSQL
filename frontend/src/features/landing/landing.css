@@ -1,0 +1,143 @@
+/* Trang giới thiệu công khai (/). Nội dung ở landing.vi.html.
+   Theo giao diện sáng/tối như trang đăng nhập: tối giống nửa trái (nền --brand-night, quầng sáng, lưới ô vuông),
+   sáng giống nửa phải (nền trắng ngả tím). Khung code luôn tối như khung soạn thảo ở trang đăng nhập.
+   Chuyển động chỉ chạy khi trình duyệt hỗ trợ scroll-driven animation và người dùng không bật giảm chuyển động. */
+.landing {
+  --lp-night: var(--brand-night);
+  --lp-mint: var(--brand-mint);
+  --lp-bg: var(--surface);
+  --lp-text: var(--text-primary);
+  --lp-heading: var(--text-primary);
+  --lp-muted: var(--text-secondary);
+  --lp-line: var(--border-default);
+  --lp-panel: var(--surface);
+  --lp-hover: var(--accent-subtle);
+  --lp-hl: var(--accent);
+  --lp-on-hl: var(--on-accent);
+  --lp-glow-a: var(--accent-subtle);
+  --lp-glow-b: #a6ffe926;
+  --lp-grid-line: #4f46c80d;
+  min-height: 100svh;
+  color: var(--lp-text);
+  position: relative;
+  isolation: isolate;
+  background: var(--lp-bg);
+  font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
+  font-size: 16px;
+  line-height: 1.65;
+}
+:root[data-theme="dark"] .landing {
+  --lp-bg: var(--brand-night);
+  --lp-text: #f4f5ff;
+  --lp-heading: #ffffff;
+  --lp-muted: #bfc2da;
+  --lp-line: #ffffff1f;
+  --lp-panel: #ffffff0a;
+  --lp-hover: #ffffff10;
+  --lp-hl: var(--brand-mint);
+  --lp-on-hl: var(--brand-night);
+  --lp-glow-a: #6556db38;
+  --lp-glow-b: #a6ffe914;
+  --lp-grid-line: #ffffff07;
+}
+/* Cùng hai quầng sáng và lưới ô vuông mờ như trang đăng nhập (LoginLayout.css), cố định theo khung nhìn. */
+.landing::before, .landing::after { content: ""; position: fixed; z-index: -1; inset: 0; pointer-events: none; }
+.landing::before { background: radial-gradient(ellipse at 0% 95%, var(--lp-glow-a), transparent 55%), radial-gradient(ellipse at 100% 0%, var(--lp-glow-b), transparent 48%); }
+.landing::after { background-image: linear-gradient(var(--lp-grid-line) 1px, transparent 1px), linear-gradient(90deg, var(--lp-grid-line) 1px, transparent 1px); background-size: 64px 64px; mask-image: linear-gradient(150deg, transparent 5%, #000 100%); }
+.landing a { color: var(--lp-hl); text-underline-offset: 3px; }
+.landing a:focus-visible { outline: 2px solid var(--lp-hl); outline-offset: 2px; }
+.landing ::selection { color: var(--lp-night); background: var(--lp-mint); }
+.lp-top, .lp-intro, .landing main, .lp-foot { width: min(1080px, 100% - 40px); margin-inline: auto; }
+
+.lp-top { position: relative; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 18px 0; border-bottom: 1px solid var(--lp-line); }
+.lp-brand { display: inline-flex; align-items: center; gap: 9px; color: var(--lp-heading) !important; font: 700 19px var(--font-mono); text-decoration: none; }
+
+.lp-intro { padding: 64px 0 56px; }
+.lp-intro .lp-accent { display: block; color: var(--lp-hl); }
+.lp-prefs { display: inline-flex; align-items: center; gap: 12px; }
+.lp-theme { display: grid; place-items: center; width: 38px; height: 38px; border: 1px solid var(--lp-line); border-radius: 11px; color: var(--lp-muted); background: var(--lp-panel); cursor: pointer; }
+.lp-theme:hover { color: var(--lp-hl); background: var(--lp-hover); }
+.landing .u267-trigger { min-height: 38px; border-radius: 11px; font-family: inherit; font-size: 12px; }
+.lp-intro h1 { max-width: 760px; margin: 0 0 18px; color: var(--lp-heading); font-size: clamp(30px, 4.4vw, 46px); line-height: 1.15; letter-spacing: -.015em; }
+.lp-intro p { max-width: 700px; margin: 0; color: var(--lp-muted); font-size: 17px; }
+
+.lp-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 28px; }
+.lp-btn { display: inline-block; padding: 10px 18px; border: 1px solid var(--lp-line); border-radius: 10px; color: var(--lp-text) !important; background: var(--lp-panel); font-weight: 600; text-decoration: none; transition: background-color .15s, border-color .15s; }
+.lp-btn:hover { border-color: var(--lp-hl); background: var(--lp-hover); }
+.lp-btn-main { color: #fff !important; border-color: transparent; background: var(--brand-primary); box-shadow: 0 6px 18px -8px #4f46c8aa; }
+.lp-btn-main:hover { border-color: transparent; background: var(--brand-primary); filter: brightness(1.12); }
+
+
+.lp-eyebrow { margin: 0 0 10px !important; color: var(--lp-hl); font: 700 13px var(--font-mono); letter-spacing: .02em; }
+.landing h2 { margin: 0 0 14px; color: var(--lp-heading); font-size: clamp(26px, 3vw, 34px); line-height: 1.2; letter-spacing: -.015em; }
+.landing h3 { margin: 0 0 8px; color: var(--lp-heading); font-size: 18px; line-height: 1.35; }
+
+/* Khối tính năng: chữ một bên, hình minh họa một bên, đổi bên xen kẽ. */
+.lp-feature { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); gap: 64px; align-items: center; padding: 112px 0 0; }
+.lp-feature-flip .lp-feature-text { order: 2; }
+main > .lp-feature:first-child { padding-top: 40px; }
+.lp-feature-text p:not(.lp-eyebrow) { max-width: 440px; margin: 0; color: var(--lp-muted); font-size: 17px; }
+
+.lp-code { overflow: hidden; border: 1px solid #ffffff25; border-radius: 14px; background: #121429; box-shadow: 0 24px 65px -15px #08091d80, 0 0 55px -25px #a6ffe920; font: 13.5px/1.7 var(--font-mono); }
+.lp-code pre { margin: 0; padding: 20px 22px; overflow-x: auto; color: #dfe2ff; border-bottom: 1px solid #ffffff1f; }
+.lp-code .k { color: var(--lp-mint); font-weight: 500; }
+.lp-code .s { color: #ffd78a; }
+.lp-code table, .lp-compare table { width: 100%; border-collapse: collapse; font: 13px var(--font-mono); }
+.lp-code th, .lp-code td, .lp-compare th, .lp-compare td { padding: 8px 22px; border-bottom: 1px solid #ffffff12; text-align: left; }
+.lp-code th, .lp-compare th { color: #a8aec9; font-weight: 500; background: #ffffff08; }
+.lp-code td, .lp-compare td { color: #eef0ff; }
+.lp-code-foot { margin: 0; padding: 8px 22px; color: var(--lp-mint); font-size: 12px; }
+
+.lp-compare { position: relative; display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.lp-compare > div { overflow: hidden; border: 1px solid #ffffff25; border-radius: 14px; background: #121429; }
+.lp-compare p { margin: 0; padding: 10px 16px; color: #a8aec9; font: 12px var(--font-mono); border-bottom: 1px solid #ffffff1f; }
+.lp-compare th, .lp-compare td { padding: 8px 16px; }
+.lp-match { position: absolute; left: 50%; bottom: -18px; transform: translateX(-50%); padding: 6px 14px; border-radius: 999px; color: var(--lp-night); background: var(--lp-mint); font: 700 13px var(--font-mono); box-shadow: 0 8px 24px -8px #a6ffe980; }
+
+.lp-block { padding: 128px 0 0; }
+/* Quy trình 1 → 2 → 3: số thứ tự và mũi tên nối giữa các bước. */
+.lp-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 48px; margin: 28px 0 0; padding: 0; list-style: none; counter-reset: lp-step; }
+.lp-steps li { position: relative; padding: 24px; border: 1px solid var(--lp-line); border-radius: 10px; background: var(--lp-panel); counter-increment: lp-step; }
+.lp-steps li::before { content: counter(lp-step); display: grid; place-items: center; width: 34px; height: 34px; margin-bottom: 16px; border-radius: 50%; color: var(--lp-on-hl); background: var(--lp-hl); font: 700 15px var(--font-mono); }
+.lp-steps li:not(:last-child)::after { content: "→"; position: absolute; top: 50%; right: -48px; width: 48px; transform: translateY(-50%); color: var(--lp-hl); font-size: 24px; text-align: center; }
+.lp-steps p { margin: 0; color: var(--lp-muted); font-size: 15px; }
+
+/* Dải kêu gọi cuối trang. */
+.lp-cta { margin-top: 128px; padding: 56px 48px; border: 1px solid var(--lp-line); border-radius: 14px; background: var(--lp-panel); text-align: center; }
+.lp-cta p { max-width: 560px; margin: 0 auto; color: var(--lp-muted); }
+.lp-cta .lp-actions { justify-content: center; }
+
+.lp-foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; margin-top: 80px; padding: 20px 0 32px; border-top: 1px solid var(--lp-line); color: var(--lp-muted); font-size: 14px; }
+
+/* Hiệu ứng xuất hiện giống trang đăng nhập (LoginLayout.css). LandingPage.tsx gắn .lp-enter rồi thêm .lp-in khi
+   phần tử vào khung nhìn, nên trang viết sẵn (không có JavaScript) vẫn hiện đầy đủ. */
+.landing { --lp-ease: cubic-bezier(.2, .8, .2, 1); }
+.lp-enter { opacity: 0; transform: translateY(14px); transition: opacity .55s var(--lp-ease) var(--lp-delay, 0ms), transform .7s var(--lp-ease) var(--lp-delay, 0ms); }
+.lp-top.lp-enter { transform: translateY(-12px); }
+.lp-feature { perspective: 900px; }
+.lp-code.lp-enter { transform: translateY(46px) rotateX(24deg) scale(.94); transform-origin: 50% 100%; filter: blur(6px); transition: opacity .6s var(--lp-delay, 0ms), transform 1.1s var(--lp-ease) var(--lp-delay, 0ms), filter .9s var(--lp-delay, 0ms); }
+.lp-enter.lp-in { opacity: 1; transform: none; filter: none; }
+.lp-word { display: inline-block; overflow: hidden; vertical-align: top; padding: 0 .04em .12em 0; margin-bottom: -.12em; white-space: pre; }
+.lp-word > span { display: inline-block; transform: translateY(105%); transition: transform .75s var(--lp-ease) var(--lp-delay, 0ms); }
+.lp-in .lp-word > span { transform: none; }
+@media (prefers-reduced-motion: reduce) {
+  .lp-enter, .lp-word > span { opacity: 1 !important; transform: none !important; filter: none !important; transition: none !important; }
+}
+
+@media (max-width: 860px) {
+  .lp-feature { grid-template-columns: 1fr; gap: 28px; padding-top: 80px; }
+  .lp-feature-flip .lp-feature-text { order: 0; }
+  .lp-steps { grid-template-columns: 1fr; gap: 44px; }
+  .lp-steps li:not(:last-child)::after { content: "↓"; top: 100%; right: auto; left: 0; width: 100%; line-height: 44px; transform: none; }
+  .lp-block { padding-top: 88px; }
+  .lp-cta { margin-top: 88px; padding: 40px 24px; }
+}
+@media (max-width: 520px) {
+  .lp-prefs { gap: 8px; }
+  .lp-intro { padding: 40px 0 40px; }
+  .lp-btn { flex: 1 1 auto; text-align: center; }
+  .lp-code { font-size: 12px; }
+  .lp-code pre { padding: 16px; }
+  .lp-compare { grid-template-columns: 1fr; }
+  .lp-match { position: static; justify-self: center; transform: none; }
+}
