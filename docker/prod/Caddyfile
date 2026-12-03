@@ -46,7 +46,9 @@
 		header @pages Cache-Control "no-cache"
 		# Chỉ trang chủ được lên kết quả tìm kiếm. Các trang khác (và đường dẫn sai) đều trả về cùng một vỏ
 		# ứng dụng rỗng, để Google lập chỉ mục sẽ thành hàng loạt trang trùng nhau.
-		@noindex not path /assets/* /robots.txt /sitemap.xml
+		# Chỉ gắn cho đường dẫn không phải file có sẵn (tức là trả về vỏ ứng dụng). Favicon, ảnh, sitemap vẫn đọc được:
+		# Google không hiện favicon nếu file favicon bị noindex.
+		@noindex not file
 		header @noindex X-Robots-Tag "noindex"
 		try_files {path} /index.html
 		file_server
