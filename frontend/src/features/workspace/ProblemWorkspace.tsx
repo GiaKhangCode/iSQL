@@ -122,7 +122,7 @@ export function ProblemWorkspace({ problem }: { problem: Problem }) {
   }
   const stageDatabase = (part: StagePart) => {
     const question = stageChecks(part).find(question => question.id === stageQuestionId(part));
-    return questionReference(databaseView, question?.kind === "schema" ? "structure" : question?.startFrom);
+    return questionReference(databaseView, question?.startFrom);
   };
   useEffect(() => { storage.set(draftKey, JSON.stringify(scripts)); }, [draftKey, scripts]);
   useEffect(() => { storage.set(layoutKey, JSON.stringify(preferences)); }, [layoutKey, preferences]);

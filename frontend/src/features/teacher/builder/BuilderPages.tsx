@@ -401,7 +401,7 @@ function BuilderPage({ examSession, examination=false }: { examSession: boolean;
         if(saved){
           const serverIds = new Set<string>((data.problemList || []).map((item: BuilderProblem) => item.id));
           const savedIds = new Set((saved.draft.problems || []).map((item: BuilderProblem) => item.id));
-          const compatibleWithPublished = !data.published || [...serverIds].every((pid) => savedIds.has(pid));
+          const compatibleWithPublished = examination || !data.published || [...serverIds].every((pid) => savedIds.has(pid));
           if (!compatibleWithPublished) {
             try { sessionStorage.removeItem(draftKey); } catch { /* Ignore storage error */ }
           } else {
@@ -718,11 +718,8 @@ function BuilderPage({ examSession, examination=false }: { examSession: boolean;
     if (!draft) return false;
     if (isPublished) {
       setAlertText("");
-      setShowPublishIssues(true);
-      if (!readyToPublish) {
-        triggerErrorHighlight(publishIssues[0]);
-        return false;
-      }
+      setShowPublishIssues(!readyToPublish);
+      if (!readyToPublish) return false;
     }
     
     setSaveBusy(true);
@@ -840,6 +837,13 @@ function BuilderPage({ examSession, examination=false }: { examSession: boolean;
 
   retrySave.current = saveToServer;
 
+  // Đánh dấu và cuộn tới chỗ thiếu sau khi popup đã đóng (popup trả lại vị trí cuộn cũ khi đóng).
+  function closePublishIssues() {
+    const first = publishIssues[0];
+    setShowPublishIssues(false);
+    window.setTimeout(() => triggerErrorHighlight(first), 0);
+  }
+
   function saveDraft() {
     void saveToServer(Boolean(draft?.published));
   }
@@ -849,7 +853,6 @@ function BuilderPage({ examSession, examination=false }: { examSession: boolean;
       const issues = getPublishIssues();
       if (issues.length > 0) {
         setShowPublishIssues(true);
-        triggerErrorHighlight(issues[0]);
         return;
       }
       setShowPublishIssues(false);
@@ -1087,10 +1090,6 @@ function BuilderPage({ examSession, examination=false }: { examSession: boolean;
             ).map(([sectionId,label])=><button key={sectionId} ref={activeExamSessionSection===sectionId?activeExamSessionNavigationButtonRef:undefined} type="button" className={activeExamSessionSection===sectionId?"is-active":""} aria-current={activeExamSessionSection===sectionId?"location":undefined} onClick={()=>navigateToExamSessionSection(sectionId)}><TranslatedText>{tr(label)}</TranslatedText></button>)}
           </nav>
           {alertText && <p className="teacher-form-message" role="status"><TranslatedText>{tr(alertText)}</TranslatedText></p>}
-          {showPublishIssues && publishIssues.length > 0 && <div className="teacher-publish-issues" role="alert" aria-live="polite">
-            <strong><TranslatedText>{tr("Cannot publish yet. Please fix:")}</TranslatedText></strong>
-            <ul>{publishIssues.map((issue) => <li key={issue}><TranslatedText>{tr(issue)}</TranslatedText></li>)}</ul>
-          </div>}
           <div className="teacher-exam-session-navigation-actions">
             <button className="button" type="button" onClick={toggleExamSessionPreview}><TranslatedText>{tr("Preview")}</TranslatedText> <TranslatedText>{tr(examSession ? "examSession" : "assignment")}</TranslatedText></button>
             {parentExaminationId
@@ -1118,8 +1117,8 @@ function BuilderPage({ examSession, examination=false }: { examSession: boolean;
               <input
                 id="builder-title-input"
                 className={highlightError?.targetId === "builder-title-input" ? "has-error" : ""}
-                data-tooltip={highlightError?.targetId === "builder-title-input" ? highlightError.message : undefined}
-                title={highlightError?.targetId === "builder-title-input" ? highlightError.message : undefined}
+                data-tooltip={highlightError?.targetId === "builder-title-input" ? tr(highlightError.message) : undefined}
+                title={highlightError?.targetId === "builder-title-input" ? tr(highlightError.message) : undefined}
                 value={draft.title}
                 onChange={(event) => {
                   setHighlightError(null);
@@ -1509,6 +1508,11 @@ function BuilderPage({ examSession, examination=false }: { examSession: boolean;
             <button className="button primary" type="button" onClick={()=>{setClassTransfers(current=>({...current,[pendingClassTransfer.classId]:pendingClassTransfer.sourceId}));update("classIds",pendingClassTransfer.next);setPendingClassTransfer(null);}}><TranslatedText>{tr("Confirm transfer")}</TranslatedText></button>
           </div>
         </div>
+      </Dialog>}
+      {showPublishIssues && publishIssues.length > 0 && <Dialog title={tr("Cannot publish yet")} className="publish-issues-dialog" onClose={closePublishIssues}>
+        <p><TranslatedText>{tr("Please complete the following:")}</TranslatedText></p>
+        <ul className="publish-issues-list">{publishIssues.map((issue) => <li key={issue}><TranslatedText>{tr(issue)}</TranslatedText></li>)}</ul>
+        <div className="dialog-actions"><button type="button" className="button primary" onClick={closePublishIssues}><TranslatedText>{tr("Got it")}</TranslatedText></button></div>
       </Dialog>}
       {pendingNavigation && <Dialog title={tr("Unsaved changes")} onClose={() => setPendingNavigation(null)}>
         <div className="teacher-preview-dialog">

@@ -92,6 +92,7 @@ class ExaminationService
             abort(400, 'Vui lòng nhập tên kỳ thi.');
         }
 
+        $payload = $this->withTemplateSettings($payload);
         $sessions = $this->normalizeSessions($payload, $user);
 
         return DB::transaction(function () use ($payload, $title, $sessions, $user) {
@@ -134,6 +135,7 @@ class ExaminationService
                 abort(400, 'Vui lòng nhập tên kỳ thi.');
             }
 
+            $payload = $this->withTemplateSettings($payload, is_array($exam->template) ? $exam->template : []);
             $sessions = $this->normalizeSessions($payload, $user, $exam->id);
             $existing = Assignment::where('examination_id', $exam->id)
                 ->orderBy('session_index')
@@ -854,38 +856,10 @@ class ExaminationService
                     ];
                 }
             }
-            if (empty($out)) {
-                $testCases = $problem->relationLoaded('testCases')
-                    ? $problem->testCases
-                    : $problem->testCases()->get();
-                $legacyQuery = $testCases->sortBy('order_index')->first()?->expected_query ?? '';
-                if (trim((string) $legacyQuery) !== '') {
-                    $out[] = [
-                        'id'         => '__base_sql__',
-                        'difficulty' => $problem->difficulty ?: 'Medium',
-                    ];
-                }
-            }
             return $out;
         }
 
         $out = [];
-        if ($part === 'DDL' || $part === 'DML') {
-            $testCases = $problem->relationLoaded('testCases')
-                ? $problem->testCases
-                : $problem->testCases()->with('scripts')->get();
-            $firstTc = $testCases->sortBy('order_index')->first();
-            $firstScript = $firstTc?->scripts?->first();
-            $schemaSql = trim((string) ($firstScript?->create_script ?? ''));
-            $seedSql = trim((string) ($firstScript?->insert_script ?? ''));
-            if ($part === 'DDL' && $schemaSql !== '') {
-                $out[] = ['id' => '__base_ddl__', 'difficulty' => 'Dễ'];
-            }
-            if ($part === 'DML' && $schemaSql !== '' && $seedSql !== '') {
-                $out[] = ['id' => '__base_dml__', 'difficulty' => 'Dễ'];
-            }
-        }
-
         $row = $problem->relationLoaded('stageExercises')
             ? $problem->stageExercises->firstWhere('part', $part)
             : ProblemStageExercise::where('problem_id', $problem->id)->where('part', $part)->first();
@@ -928,6 +902,9 @@ class ExaminationService
             'revision'  => (int) ($exam->revision ?: 1),
             'createdAt' => $exam->created_at ? $exam->created_at->toISOString() : null,
             'template'  => [
+                // Công bố là của cả kỳ thi: có ca đang công bố thì kỳ thi đã công bố. Giao diện đọc cờ này và gửi lại khi
+                // lưu; thiếu nó thì mỗi lần sửa rồi lưu sẽ gỡ công bố mọi ca.
+                'published'             => $sessions->contains(fn (Assignment $s) => (bool) $s->published),
                 'scoringMode'           => $template['scoringMode'] ?? ($fallbackSession['scoringMode'] ?? 'equal_questions'),
                 'shortDescription'      => $template['shortDescription'] ?? '',
                 'description'           => $template['description'] ?? '',
@@ -1386,6 +1363,38 @@ class ExaminationService
             return $fallbackDate;
         }
         return $dt->copy()->setTimezone($timezone ?: self::DEFAULT_TIMEZONE)->format('Y-m-d');
+    }
+
+    /**
+     * Giao diện gửi thiết lập chung của kỳ thi trong `template`; backend đọc ở cấp trên cùng. Đưa chúng lên cấp trên
+     * cùng (giá trị gửi ở cấp trên cùng vẫn thắng), thiếu cả hai thì giữ giá trị đang lưu của kỳ thi.
+     */
+    protected function withTemplateSettings(array $payload, array $stored = []): array
+    {
+        $template = is_array($payload['template'] ?? null) ? $payload['template'] : [];
+        $keys = [
+            'studentOptions'   => 'student_options',
+            'scoringMode'      => 'scoring_mode',
+            'shortDescription' => 'short_description',
+            'description'      => null,
+            'rules'            => null,
+            'instructions'     => null,
+            'bannerUrl'        => 'banner_url',
+            'bannerSourceUrl'  => 'banner_source_url',
+            'bannerCrop'       => 'banner_crop',
+        ];
+        foreach ($keys as $key => $alias) {
+            if (array_key_exists($key, $payload) || ($alias && array_key_exists($alias, $payload))) {
+                continue;
+            }
+            if (array_key_exists($key, $template)) {
+                $payload[$key] = $template[$key];
+            } elseif (array_key_exists($key, $stored)) {
+                $payload[$key] = $stored[$key];
+            }
+        }
+
+        return $payload;
     }
 
     protected function templateJson(array $payload): array

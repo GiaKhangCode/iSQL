@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Services\Grading\ScoreVisibility;
 use App\Models\Assignment;
 use App\Models\AssignmentProblem;
 use App\Models\AssignmentStudent;
@@ -1501,20 +1502,16 @@ class AssignmentService
 
             $subs = $subsByActivity->get($a->id, collect())->whereIn('problem_id', $pIds);
 
-            $solvedCount = $subs->where('result', 'Accepted')->pluck('problem_id')->unique()->count();
+            // Chỉ những bài sinh viên đã được thấy điểm mới tính vào trạng thái, tiến độ và điểm.
+            $shown = $subs->filter(fn ($s) => ScoreVisibility::visible($a, $s));
+            $hidden = ScoreVisibility::isExam($a) && $shown->isEmpty();
+
+            $solvedCount = $shown->where('result', 'Accepted')->pluck('problem_id')->unique()->count();
             $attemptedCount = $subs->pluck('problem_id')->unique()->count();
 
-            if ($attempt && $attempt->status === 'submitted') {
-                if (!$a->show_scores_after_submit) {
-                    $status = 'In progress';
-                } elseif (count($pIds) > 0 && $solvedCount === count($pIds)) {
-                    $status = 'Solved';
-                } else {
-                    $status = 'In progress';
-                }
-            } elseif (count($pIds) > 0 && $solvedCount === count($pIds)) {
-                $status = $a->show_scores_after_submit ? 'Solved' : 'In progress';
-            } elseif ($attemptedCount > 0) {
+            if (count($pIds) > 0 && $solvedCount === count($pIds)) {
+                $status = 'Solved';
+            } elseif ($attemptedCount > 0 || ($attempt && $attempt->status === 'submitted')) {
                 $status = 'In progress';
             } else {
                 $status = 'Not started';
@@ -1522,12 +1519,9 @@ class AssignmentService
 
             $problemProgress = [];
             foreach ($pIds as $pId) {
-                $pSubs = $subs->where('problem_id', $pId);
-                if ($pSubs->isEmpty()) {
+                if ($subs->where('problem_id', $pId)->isEmpty()) {
                     $problemProgress[$pId] = 'Not started';
-                } elseif (!$a->show_scores_after_submit) {
-                    $problemProgress[$pId] = 'In progress';
-                } elseif ($pSubs->contains('result', 'Accepted')) {
+                } elseif ($shown->where('problem_id', $pId)->contains('result', 'Accepted')) {
                     $problemProgress[$pId] = 'Solved';
                 } else {
                     $problemProgress[$pId] = 'In progress';
@@ -1536,13 +1530,13 @@ class AssignmentService
 
             $score = 0;
             foreach ($aProblems as $ap) {
-                $best = $subs->where('problem_id', $ap->problem_id)->max(function ($s) {
+                $best = $shown->where('problem_id', $ap->problem_id)->max(function ($s) {
                     return $s->evaluated_score !== null ? $s->evaluated_score : $s->score;
                 }) ?? 0;
                 $score += min($ap->points, $best);
             }
-            if (!$a->show_scores_after_submit) {
-                $score = 0;
+            if ($hidden) {
+                $score = null;
             }
 
             $submissionCounts = [];
@@ -1598,7 +1592,7 @@ class AssignmentService
                 'leaderboardEnabled'    => (bool) ($a->is_exam_session && $a->leaderboard_enabled),
                 'aiAllowed'             => (bool) $a->ai_allowed,
                 'examMode'              => (bool) $a->exam_mode,
-                'showScoresAfterSubmit' => (bool) $a->show_scores_after_submit,
+                'showScoresAfterSubmit' => ScoreVisibility::immediate($a),
                 'maxSubmissions'        => $a->max_submissions,
                 'submissionCounts'      => (object) $submissionCounts,
                 'totalPoints'           => $totalPoints,

@@ -913,6 +913,11 @@ class ActivityAttemptTest extends TestCase
         $withMember = $this->makeProblem('m', ['SQL']);
         $withProblem = $this->makeProblem('p', ['SQL', 'DDL']);
         $fallback = $this->makeProblem('f', null);
+        // Một phần chỉ có mặt trong bài nộp khi bài toán có câu hỏi cho phần đó.
+        $this->stageQuestion($withMember, 'DDL', 'CREATE TABLE aa_m (id INT);', 'empty');
+        $this->stageQuestion($withProblem, 'DDL', 'CREATE TABLE aa_p (id INT);', 'empty');
+        $this->addSolution($withProblem);
+        $this->addSolution($fallback);
         $this->addMember($activity, $withMember, 0, 10, ['DDL']);
         $this->addMember($activity, $withProblem, 1);
         $this->addMember($activity, $fallback, 2);
@@ -1188,6 +1193,7 @@ class ActivityAttemptTest extends TestCase
             'insert_script' => '',
             'is_expected'   => true,
         ]);
+        $this->stageQuestion($problem, 'DDL', 'CREATE TABLE aa_t (id INT PRIMARY KEY, name NVARCHAR(50));', 'empty');
         $this->addMember($activity, $problem, 0, 10, ['DDL']);
         Sanctum::actingAs($student);
         $this->postJson($this->url($activity, '/start'), [])->assertOk();
@@ -1201,7 +1207,7 @@ class ActivityAttemptTest extends TestCase
 
         $section = Submission::find($row['submissionId'])->workspaceResult->sections[0];
         $this->assertSame('DDL', $section['part']);
-        $this->assertSame('__base_ddl__', $section['questions'][0]['id']);
+        $this->assertSame('q1', $section['questions'][0]['id']);
         $this->assertSame('Accepted', $section['questions'][0]['status']);
         $this->assertEquals(10, $row['score']);
     }
@@ -1219,6 +1225,7 @@ class ActivityAttemptTest extends TestCase
             'insert_script' => '',
             'is_expected'   => true,
         ]);
+        $this->stageQuestion($problem, 'DDL', 'CREATE TABLE aa_t (id INT PRIMARY KEY, name NVARCHAR(50));', 'empty');
         $this->addMember($activity, $problem, 0, 10, ['DDL']);
         Sanctum::actingAs($student);
         $this->postJson($this->url($activity, '/start'), [])->assertOk();
@@ -1302,9 +1309,17 @@ class ActivityAttemptTest extends TestCase
             'insert_script' => "INSERT INTO aa_d (id, name) VALUES (1, N'a');",
             'is_expected'   => true,
         ]);
+        $this->stageQuestion($problem, 'DML', "INSERT INTO aa_d (id, name) VALUES (1, N'a');", 'structure');
         $this->addMember($activity, $problem, 0, 10, ['DML']);
 
         return $problem;
+    }
+
+    private function stageQuestion(Problem $problem, string $part, string $answer, string $startFrom): void
+    {
+        \App\Models\ProblemStageExercise::create(['problem_id' => $problem->id, 'part' => $part, 'config' => ['questions' => [
+            ['id' => 'q1', 'answer' => $answer, 'startFrom' => $startFrom],
+        ]]]);
     }
 
     public function test_dml_part_accepts_the_same_data_changes_as_the_reference(): void
@@ -1322,7 +1337,7 @@ class ActivityAttemptTest extends TestCase
 
         $section = Submission::find($row['submissionId'])->workspaceResult->sections[0];
         $this->assertSame('DML', $section['part']);
-        $this->assertSame('__base_dml__', $section['questions'][0]['id']);
+        $this->assertSame('q1', $section['questions'][0]['id']);
         $this->assertSame('Accepted', $section['questions'][0]['status']);
         $this->assertEquals(10, $row['score']);
     }
@@ -1594,7 +1609,9 @@ class ActivityAttemptTest extends TestCase
         $row = $this->postJson($this->url($activity, '/submit'), [])->assertOk()->json('submissions.0');
 
         // Mỗi câu lấy kết quả tốt hơn: câu 1 đúng nhờ lần nộp từng câu, câu 2 đúng nhờ bài lúc nộp => 10/10.
-        $this->assertEquals(10, $row['score']);
+        // Bài thi chưa được giảng viên chấm nên sinh viên chưa thấy điểm; điểm tự động xem ở bản ghi bài nộp.
+        $this->assertNull($row['score']);
+        $this->assertEquals(10, Submission::find($row['submissionId'])->score);
         $questions = Submission::find($row['submissionId'])->workspaceResult->sections[0]['questions'];
         $this->assertSame(['Accepted', 'Accepted'], array_column($questions, 'status'));
         $this->assertArrayHasKey('fromQuestionSubmission', $questions[0]);
@@ -1612,7 +1629,8 @@ class ActivityAttemptTest extends TestCase
 
         $row = $this->postJson($this->url($activity, '/submit'), [])->assertOk()->json('submissions.0');
 
-        $this->assertEquals(5, $row['score'], 'câu 1 đúng ở bài lúc nộp, câu 2 chưa làm');
+        $this->assertNull($row['score'], 'bài thi chưa chấm thì sinh viên chưa thấy điểm');
+        $this->assertEquals(5, Submission::find($row['submissionId'])->score, 'câu 1 đúng ở bài lúc nộp, câu 2 chưa làm');
     }
 
     public function test_student_cannot_submit_a_question_outside_their_exam_paper(): void

@@ -307,6 +307,12 @@ caption,
   gap: 12px;
   margin-top: 24px;
 }
+.dialog.confirm-dialog { width: min(540px, calc(100vw - 32px)); padding: 28px; }
+.dialog.confirm-dialog h2 { font-size: 19px; line-height: 28px; }
+.confirm-dialog-message { margin: 16px 0 0; font-size: 14px; line-height: 23px; overflow-wrap: anywhere; }
+.confirm-dialog-input { width: 100%; margin-top: 14px; min-height: 42px; font-size: 14px; }
+.dialog.confirm-dialog .dialog-actions .button { min-height: 40px; padding: 0 20px; font-size: 14px; }
+.button.primary.confirm-danger { background: var(--danger); border-color: var(--danger); color: #fff; }
 .form-message,
 .welcome-message {
   border-left: 3px solid var(--accent);

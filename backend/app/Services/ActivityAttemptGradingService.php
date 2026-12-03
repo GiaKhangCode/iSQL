@@ -70,6 +70,10 @@ class ActivityAttemptGradingService
             } else {
                 continue;
             }
+            // Phần không có câu nào trong đề thì không có kết quả.
+            if ($graded['total'] === 0) {
+                continue;
+            }
             $graded = $this->applyBestQuestionSubmissions($graded, $part, $bestQuestionResults);
 
             $sections[] = $graded['section'];
@@ -310,7 +314,7 @@ class ActivityAttemptGradingService
         string $seedSql,
         ?array $selection
     ): array {
-        $questions = $this->workspaceService->resolveStageQuestionsForGrading($problem, $part, $schemaSql, $seedSql, $selection);
+        $questions = $this->workspaceService->resolveStageQuestionsForGrading($problem, $part, $selection);
 
         $qResults = [];
         $partPassed = 0;

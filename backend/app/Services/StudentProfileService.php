@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Services\Grading\ScoreVisibility;
 use App\Models\ActivityAttempt;
 use App\Models\Assignment;
 use App\Models\ClassEnrollment;
@@ -12,7 +13,7 @@ use App\Models\User;
 /**
  * Hồ sơ của sinh viên (GET /student/profile): thông tin, lớp đang học, số bài luyện tập và lịch sử bài tập / kỳ thi
  * kèm điểm. Điểm của một bài = điểm chính thức nếu có, không thì điểm tự động, tối đa bằng điểm của bài; chỉ tính
- * lần nộp mới nhất của mỗi bài; điểm ẩn (null) khi hoạt động chưa công bố điểm.
+ * lần nộp mới nhất của mỗi bài; điểm ẩn (null) khi sinh viên chưa được thấy điểm.
  */
 class StudentProfileService
 {
@@ -78,10 +79,12 @@ class StudentProfileService
             $earned = 0.0;
             $submittedProblems = 0;
             $latestSubAt = null;
+            $allVisible = true;
             foreach ($aps as $ap) {
                 $s = $byActivity[$act->id][$ap->problem_id] ?? null;
                 if ($s) {
                     $submittedProblems++;
+                    $allVisible = $allVisible && ScoreVisibility::visible($act, $s);
                     if ($s->submitted_at && (!$latestSubAt || $s->submitted_at->gt($latestSubAt))) {
                         $latestSubAt = $s->submitted_at;
                     }
@@ -97,11 +100,13 @@ class StudentProfileService
             // Chưa chấm xong thì chưa có điểm để hiện.
             $ungraded = $att && in_array($att->grading_status, [ActivityAttempt::GRADING_PENDING, ActivityAttempt::GRADING_FAILED], true);
 
+            $published = !ScoreVisibility::isExam($act) || ($submittedProblems > 0 && $allVisible);
+
             $status = 'not_submitted';
             if ($att && $att->status === 'active' && $submittedProblems === 0) {
                 $status = 'in_progress';
             } elseif ($submittedProblems > 0 || ($att && $att->status === 'submitted')) {
-                $status = $act->show_scores_after_submit && !$ungraded ? 'graded' : 'unpublished';
+                $status = $published && !$ungraded ? 'graded' : 'unpublished';
             }
 
             $history[] = [
@@ -115,9 +120,9 @@ class StudentProfileService
                 'submittedAt'       => $submittedAtIso,
                 'finishReason'      => $att ? $att->finish_reason : null,
                 'status'            => $status,
-                'score'             => $act->show_scores_after_submit && !$ungraded ? round($earned, 2) : null,
+                'score'             => $published && !$ungraded ? round($earned, 2) : null,
                 'maxScore'          => $maxScore,
-                'scorePublished'    => (bool) $act->show_scores_after_submit,
+                'scorePublished'    => $published,
                 'submittedProblems' => $submittedProblems,
                 'totalProblems'     => $aps->count(),
             ];

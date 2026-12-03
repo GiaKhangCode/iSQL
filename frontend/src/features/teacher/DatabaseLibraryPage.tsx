@@ -1,3 +1,4 @@
+import { confirmAction } from "@/shared/ui/confirm";
 import { DatabaseLibraryList } from "./DatabaseLibraryList";
 import { newestFirst } from "@/shared/lib/sql/listOrder";
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
@@ -88,15 +89,17 @@ export function DatabaseLibraryPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loading, loadError, urlId]);
 
-  function leaveEditor() {
-    if (saveStatus === tr("Unsaved changes") && !window.confirm(tr("Discard unsaved changes?"))) return;
+  const confirmDiscardChanges = () => confirmAction({ title: tr("Unsaved changes"), message: tr("Discard unsaved changes?"), danger: true });
+
+  async function leaveEditor() {
+    if (saveStatus === tr("Unsaved changes") && !(await confirmDiscardChanges())) return;
     setSaveStatus("");
     if (returnTo) navigate(`${returnTo}?restore=1`);
     else setEditing(false);
   }
 
-  function startNewEntry(force = false) {
-    if (!force && saveStatus === tr("Unsaved changes") && !window.confirm(tr("Discard unsaved changes?"))) return;
+  async function startNewEntry(force = false) {
+    if (!force && saveStatus === tr("Unsaved changes") && !(await confirmDiscardChanges())) return;
     setEditing(true);
     setSelectedId(null);
     setStructureTab("schema");
@@ -106,8 +109,8 @@ export function DatabaseLibraryPage() {
     setSchemaDiagram(null);
   }
 
-  function selectEntry(entry: TeacherDatabaseLibraryEntry) {
-    if (saveStatus === tr("Unsaved changes") && !window.confirm(tr("Discard unsaved changes?"))) return;
+  async function selectEntry(entry: TeacherDatabaseLibraryEntry) {
+    if (saveStatus === tr("Unsaved changes") && !(await confirmDiscardChanges())) return;
     setEditing(true);
     setSelectedId(entry.id);
     setForm({
@@ -189,7 +192,7 @@ export function DatabaseLibraryPage() {
 
     try {
       const imported = parseDatabaseLibrarySql(await file.text());
-      if ((form.createTableSql.trim() || form.datasets.some((dataset) => dataset.sql.trim())) && !window.confirm(tr("Importing a file replaces both scripts. Continue?"))) return;
+      if ((form.createTableSql.trim() || form.datasets.some((dataset) => dataset.sql.trim())) && !(await confirmAction({ title: tr("Import file"), message: tr("Importing a file replaces both scripts. Continue?"), confirmLabel: tr("Continue") }))) return;
       const baseName = sqlFileBaseName(file.name);
       const displayName = file.name.replace(/\.sql$/i, "").replace(/[_-]+/g, " ").trim();
       setForm((current) => ({
@@ -248,7 +251,7 @@ export function DatabaseLibraryPage() {
   }
 
   async function deleteEntry() {
-    if (!selectedId || !window.confirm(tr("Delete this database library entry?"))) return;
+    if (!selectedId || !(await confirmAction({ title: tr("Delete"), message: tr("Delete this database library entry?"), confirmLabel: tr("Delete"), danger: true }))) return;
     setSaving(true);
     try {
       await teacherService.deleteDatabaseLibraryEntry(selectedId);

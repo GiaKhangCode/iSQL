@@ -291,12 +291,11 @@ class SubmissionDetailTest extends TestCase
         $this->assertSame("-- [SQL] Câu 1\nSELECT 1\n\n-- [SQL] Câu 2\nSELECT 2", $this->show($this->teacher)->json('referenceSolution'));
     }
 
-    public function test_the_reference_solution_falls_back_to_the_first_test_cases_expected_query(): void
+    public function test_a_test_case_answer_is_not_a_reference_when_the_problem_has_no_question(): void
     {
-        ProblemTestCase::create(['problem_id' => $this->problem->id, 'is_hidden' => false, 'order_index' => 2, 'expected_query' => 'SELECT later']);
         ProblemTestCase::create(['problem_id' => $this->problem->id, 'is_hidden' => false, 'order_index' => 1, 'expected_query' => 'SELECT first']);
 
-        $this->assertSame('SELECT first', $this->show($this->teacher)->json('referenceSolution'));
+        $this->assertSame('', $this->show($this->teacher)->json('referenceSolution'));
     }
 
     public function test_the_reference_solution_includes_stage_answers_for_non_sql_parts(): void
@@ -735,9 +734,13 @@ class SubmissionDetailTest extends TestCase
 
     public function test_inspect_reports_a_missing_reference_solution(): void
     {
-        $this->sub->update(['query_text' => "-- solution:__legacy_sql__\nSELECT 1 AS x"]);
+        $this->problem->update(['workspace_parts' => ['DDL']]);
+        ProblemStageExercise::create(['problem_id' => $this->problem->id, 'part' => 'DDL', 'config' => ['questions' => [
+            ['id' => 'd1', 'answer' => ''],
+        ]]]);
+        $this->sub->update(['query_text' => "-- DDL\nCREATE TABLE a(x INT)"]);
 
-        $this->inspect($this->teacher, ['questionId' => '__legacy_sql__'])->assertOk()
+        $this->inspect($this->teacher, ['part' => 'DDL', 'questionId' => 'd1'])->assertOk()
             ->assertJsonPath('status', 'Not available')
             ->assertJsonPath('message', 'No reference solution provided.');
     }

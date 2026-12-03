@@ -809,10 +809,6 @@
 .stage-problem .problem-scroll h2 { margin:12px 0; }
 .stage-problem .problem-scroll h3 { margin:24px 0 12px; }
 .stage-problem-description { margin:0 0 24px !important; }
-.stage-target-dataset { margin:20px 0; padding:12px; border:1px solid var(--border); border-radius:var(--radius-md); background:var(--subtle); }
-.stage-target-dataset summary { color:var(--text); font-size:12px; font-weight:600; cursor:pointer; }
-.stage-target-dataset p { margin:10px 0; font-size:11px; }
-.stage-target-dataset .cm-editor { max-height:260px; overflow:auto; border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--surface); }
 .stage-database-table { margin:20px 0; }
 .stage-database-table h3 { margin:0 0 10px !important; }
 .stage-code-panel { display:flex; flex-direction:column; min-height:0; min-width:0; }

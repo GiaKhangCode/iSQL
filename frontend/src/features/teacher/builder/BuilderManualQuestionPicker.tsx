@@ -38,10 +38,7 @@ export function BuilderManualQuestionPicker({ detail, parts, questionSelection, 
 
   const selectedIds = (part: WorkspacePart): string[] => {
     if (!parts.includes(part)) return [];
-    const stored = questionSelection?.[part];
-    if (stored) return stored;
-    const custom = catalog[part].filter(question => !question.kind);
-    return (custom.length ? custom : catalog[part]).map(question => question.id);
+    return questionSelection?.[part] ?? catalog[part].map(question => question.id);
   };
 
   const lockedIdsFor = (part: WorkspacePart): Set<string> => {
@@ -51,8 +48,7 @@ export function BuilderManualQuestionPicker({ detail, parts, questionSelection, 
     if (stored && typeof stored === "object" && Array.isArray((stored as any).questionIds)) {
       return new Set((stored as any).questionIds);
     }
-    const custom = catalog[part].filter(question => !question.kind);
-    return new Set((custom.length ? custom : catalog[part]).map(question => question.id));
+    return new Set(catalog[part].map(question => question.id));
   };
 
   const choices = catalog[activeTab];
@@ -141,9 +137,8 @@ export function BuilderManualQuestionPicker({ detail, parts, questionSelection, 
                 <input type="checkbox" checked={selected.has(question.id)} disabled={lockedSet.has(question.id)} title={lockedSet.has(question.id) ? tr("Published assignment questions cannot be removed") : undefined} aria-label={tr("Select question {value0}", { value0: questionLabel(questionIndex, question.description, tr("Question")) })} onChange={event => setMany([question], event.target.checked)} />
                 <span>
                   <span className="builder-manual-picker-question-title">
-                    <TranslatedText>{question.kind === "schema" ? tr("Create tables and keys") : question.kind === "seed" ? tr("Import original data") : tr("Question {value0}", { value0: questionIndex + 1 })}</TranslatedText>
+                    <TranslatedText>{tr("Question {value0}", { value0: questionIndex + 1 })}</TranslatedText>
                     {question.difficulty && <span className="builder-q-tag difficulty">{question.difficulty}</span>}
-                    {question.kind && <small><TranslatedText>{tr("From original database")}</TranslatedText></small>}
                   </span>
                   {question.description && <ProblemMarkdown>{tr(question.description)}</ProblemMarkdown>}
                 </span>

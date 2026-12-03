@@ -1,3 +1,4 @@
+import { confirmAction } from "@/shared/ui/confirm";
 import React, { useEffect, useState } from "react";
 import type { PermissionGroup } from "./permissionCatalog";
 import { sameSet } from "./permissionCatalog";
@@ -41,7 +42,7 @@ export const RoleEditor: React.FC<RoleEditorProps> = ({ role, groups, template, 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!canSave) return;
-    if (isSystem && !window.confirm(`Thay đổi này áp dụng cho MỌI tài khoản thuộc nhóm “${initialName}”. Bạn có chắc muốn lưu?`)) return;
+    if (isSystem && !(await confirmAction({ title: "Lưu vai trò hệ thống", message: `Thay đổi này áp dụng cho MỌI tài khoản thuộc nhóm “${initialName}”. Bạn có chắc muốn lưu?`, confirmLabel: "Lưu" }))) return;
     await onSave({ id: role?.id, name: name.trim(), permissions });
   };
 

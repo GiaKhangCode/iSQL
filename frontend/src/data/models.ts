@@ -26,9 +26,9 @@ export type Problem = {
   databaseDescription?: DatabaseRelationDescription[];
   databaseDescriptionVisible?: boolean;
   sqlChecks?: { hasSetup?: boolean; id: string; timeLimitMs: number; description?: string; expectedSamples?: ExpectedOutputSample[]; expectedVisible?: boolean }[];
-  triggerChecks?: { kind?: "schema" | "seed"; id: string; name: string; description?: string; startFrom?: "empty" | "structure" | "provided"; hasSetup?: boolean; gradingMode?: "exact" | "behavior" }[];
-  ddlChecks?: { id: string; name: string; description?: string; kind?: "schema" | "seed"; startFrom?: "empty" | "structure" | "provided"; hasSetup?: boolean }[];
-  dmlChecks?: { id: string; name: string; description?: string; kind?: "schema" | "seed"; startFrom?: "empty" | "structure" | "provided"; hasSetup?: boolean }[];
+  triggerChecks?: { id: string; name: string; description?: string; startFrom?: "empty" | "structure" | "provided"; hasSetup?: boolean; gradingMode?: "exact" | "behavior" }[];
+  ddlChecks?: { id: string; name: string; description?: string; startFrom?: "empty" | "structure" | "provided"; hasSetup?: boolean }[];
+  dmlChecks?: { id: string; name: string; description?: string; startFrom?: "empty" | "structure" | "provided"; hasSetup?: boolean }[];
   workspaceParts?: WorkspacePart[];
   testCases?: { schema?: string; seedData?: string; isHidden?: boolean }[];
   schema?: string;
@@ -137,6 +137,8 @@ export type Submission = {
   result: Verdict;
   score: number | null;
   scoreVisible?: boolean;
+  /** false: bài thi, sinh viên chỉ xem phần giảng viên chấm. */
+  autoGradeVisible?: boolean;
   submittedAt: string;
   query?: string;
   database?: string;

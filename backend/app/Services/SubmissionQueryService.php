@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Services\Grading\ScoreVisibility;
 use App\Models\Assignment;
 use App\Models\AssignmentProblem;
 use App\Models\Problem;
@@ -143,7 +144,7 @@ class SubmissionQueryService
     }
 
     /**
-     * Lọc theo kết quả sinh viên nhìn thấy: hoạt động ẩn điểm thì mọi bài hiện là "Submitted"
+     * Lọc theo kết quả sinh viên nhìn thấy: bài chưa được thấy điểm thì hiện là "Submitted"
      * (cùng quy tắc với SubmissionViewService::studentRow).
      *
      * @param array<int, string> $results
@@ -152,8 +153,7 @@ class SubmissionQueryService
     {
         $placeholders = implode(',', array_fill(0, count($results), '?'));
         $query->whereRaw(
-            "(CASE WHEN EXISTS (SELECT 1 FROM assignments hidden WHERE hidden.id = submissions.context"
-            . " AND COALESCE(hidden.show_scores_after_submit, 0) = 0) THEN 'Submitted'"
+            '(CASE WHEN ' . ScoreVisibility::hiddenSql() . " THEN 'Submitted'"
             . " ELSE COALESCE(NULLIF(submissions.result, ''), 'Submitted') END) IN ({$placeholders})",
             $results
         );

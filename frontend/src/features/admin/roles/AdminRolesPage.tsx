@@ -1,3 +1,4 @@
+import { confirmAction } from "@/shared/ui/confirm";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { adminService, type AdminUser } from "@/features/admin/adminService";
 import { roleService } from "./roleService";
@@ -66,18 +67,18 @@ export const AdminRolesPage: React.FC = () => {
   const clearMessages = () => setError("");
 
   /** Ask before throwing away unsaved role edits. */
-  const confirmDiscard = () => !editorDirty || window.confirm("Bạn có thay đổi chưa lưu ở vai trò đang mở. Bỏ thay đổi?");
+  const confirmDiscard = async () => !editorDirty || confirmAction({ title: "Thay đổi chưa lưu", message: "Bạn có thay đổi chưa lưu ở vai trò đang mở. Bỏ thay đổi?", confirmLabel: "Bỏ thay đổi", danger: true });
 
-  const openRole = (id: string) => {
-    if (id !== selectedRoleId && !confirmDiscard()) return;
+  const openRole = async (id: string) => {
+    if (id !== selectedRoleId && !(await confirmDiscard())) return;
     setSelectedRoleId(id);
     setTemplate(undefined);
     clearMessages();
   };
 
-  const switchTab = (tab: "roles" | "users") => {
+  const switchTab = async (tab: "roles" | "users") => {
     if (tab === activeTab) return;
-    if (activeTab === "roles" && !confirmDiscard()) return;
+    if (activeTab === "roles" && !(await confirmDiscard())) return;
     setActiveTab(tab);
     clearMessages();
   };
@@ -89,8 +90,8 @@ export const AdminRolesPage: React.FC = () => {
     clearMessages();
   };
 
-  const duplicate = (permissions: string[]) => {
-    if (!confirmDiscard()) return;
+  const duplicate = async (permissions: string[]) => {
+    if (!(await confirmDiscard())) return;
     setSelectedRoleId(NEW_ROLE);
     setTemplate([...permissions]);
     notify.info("Đã sao chép quyền. Hãy đặt tên và tạo vai trò mới.");
@@ -169,8 +170,8 @@ export const AdminRolesPage: React.FC = () => {
     </button>
   );
 
-  const startNewRole = () => {
-    if ((selectedRoleId !== NEW_ROLE || template) && !confirmDiscard()) return;
+  const startNewRole = async () => {
+    if ((selectedRoleId !== NEW_ROLE || template) && !(await confirmDiscard())) return;
     setSelectedRoleId(NEW_ROLE);
     setTemplate(undefined);
     clearMessages();

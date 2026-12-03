@@ -39,6 +39,9 @@ class StudentDatabaseSnapshotTest extends TestCase
             'number' => 'SNP-' . strtoupper(substr(uniqid(), -8)), 'title' => 'Snapshot ' . uniqid(), 'difficulty' => 'Easy',
             'description' => 'Mô tả', 'requirements' => 'Yêu cầu', 'practice_listed' => true, 'creator_id' => $this->student->id,
         ]);
+        \App\Models\ProblemStageExercise::create(['problem_id' => $this->problem->id, 'part' => 'DDL', 'config' => ['questions' => [
+            ['id' => 'q1', 'answer' => 'CREATE TABLE Mau (id INT);', 'startFrom' => 'empty'],
+        ]]]);
         $this->schema = app(SandboxService::class)->studentSchemaName($this->student->id, 'Practice', $this->problem->id);
         Sanctum::actingAs($this->student);
     }

@@ -56,7 +56,7 @@ class StaffAccess
         return $this->access->can($user, 'results.regrade');
     }
 
-    /** Chấm bài, công bố điểm, xử lý phúc khảo. */
+    /** Chấm bài, xử lý phúc khảo. */
     public function canGrade(User $user): bool
     {
         return $this->access->can($user, 'results.grade');

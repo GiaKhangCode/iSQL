@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Services\Grading\ScoreVisibility;
 use App\Exceptions\ReferenceSolutionException;
 use App\Models\Assignment;
 use App\Models\AssignmentProblem;
@@ -1064,6 +1065,7 @@ class ProblemWorkspaceService
         $targetSolution = $solutionId
             ? $enabledSolutions->firstWhere('id', $solutionId)
             : $enabledSolutions->first();
+        abort_if($targetSolution === null, 422, 'Không tìm thấy câu hỏi trong bài toán này.');
 
         $testCases = $problem->testCases()->with('scripts')->orderBy('order_index')->get();
         $casesToRun = [];
@@ -1112,7 +1114,7 @@ class ProblemWorkspaceService
                 $script = $tc->scripts->first();
                 $schemaSql = $script?->create_script ?? '';
                 $seedSql = $script?->insert_script ?? '';
-                $refQuery = $targetSolution ? $targetSolution->query : ($tc->expected_query ?? '');
+                $refQuery = $targetSolution->query;
 
                 [$expected, $actual] = $this->executor()->withScratch(function (\PDO $pdo, string $workSchema) use ($schemaSql, $seedSql, $setupSql, $refQuery, $query, $expectedOutputs, $datasetIndex, $isSubmit) {
                     $asReference = function (\Closure $step) use ($isSubmit) {
@@ -1271,7 +1273,7 @@ class ProblemWorkspaceService
                 : null;
             // $revealScore: bên chấm (ActivityAttemptGradingService) cần kết quả thật để tính điểm; việc che điểm
             // với sinh viên do bên gọi/bên đọc lo. Không có nó thì ca thi ẩn điểm sẽ luôn bị chấm 0.
-            $scoreVisible = $revealScore || !$activity || (bool) $activity->show_scores_after_submit;
+            $scoreVisible = $revealScore || ScoreVisibility::immediate($activity);
             // Nộp từng câu trong kỳ thi: đúng/sai và bảng so sánh luôn hiện, điểm số vẫn theo "Hiện điểm sau khi nộp".
             $resultVisible = $scoreVisible || ($questionOnly && $this->isExamActivity($activity));
 
@@ -1280,7 +1282,7 @@ class ProblemWorkspaceService
                 'questionId'      => $questionOnly ? $solutionId : null,
                 'questionOnly'    => $questionOnly,
                 'status'          => $resultVisible ? $status : 'Submitted',
-                'message'         => $resultVisible ? $section['message'] : 'Your submission has been saved. Scores are hidden by your instructor.',
+                'message'         => $resultVisible ? $section['message'] : 'Your submission has been saved and is awaiting grading.',
                 'table'           => $resultVisible ? $lastTable : null,
                 'passed'          => $resultVisible ? $passed : 0,
                 'total'           => $total,
@@ -1321,6 +1323,10 @@ class ProblemWorkspaceService
             return ['visible' => false, 'samples' => []];
         }
 
+        if (!$target) {
+            return ['visible' => true, 'samples' => []];
+        }
+
         $stored = is_array($meta['_expectedOutputs'] ?? null) ? $meta['_expectedOutputs'] : [];
         $setupSql = (string) ($meta['_setupSql'] ?? '');
         $samples = [];
@@ -1331,7 +1337,7 @@ class ProblemWorkspaceService
             }
             $table = $stored[$idx] ?? null;
             if (!$table) {
-                $refQuery = $target ? (string) $target->query : (string) ($tc->expected_query ?? '');
+                $refQuery = (string) $target->query;
                 if (trim($refQuery) === '') {
                     continue;
                 }
@@ -1464,7 +1470,9 @@ class ProblemWorkspaceService
 
         if ($part === 'SQL') {
             $solutions = $problem->sqlSolutions()->orderBy('order_index')->get();
+            $solutions = $solutions->filter(fn ($s) => $s->enabled && trim((string) $s->query) !== '')->values();
             $target = $solutionId ? $solutions->firstWhere('id', $solutionId) : $solutions->first();
+            abort_if($target === null, 422, 'Không tìm thấy câu hỏi trong bài toán này.');
             $setupSql = is_array($target?->expected) ? (string) ($target->expected['_setupSql'] ?? '') : '';
             $result = $this->validateSolution([
                 'schema'            => $schemaSql,
@@ -1473,26 +1481,11 @@ class ProblemWorkspaceService
                 'prepareOnly'       => $prepareOnly,
                 'referenceSolution' => (string) ($data['query'] ?? ''),
             ]);
-            if ($target) {
-                $result['questionId'] = $target->id;
-            }
+            $result['questionId'] = $target->id;
             return $result;
         }
 
-        $exerciseRow = ProblemStageExercise::where('problem_id', $problem->id)->where('part', $part)->first();
-        $questions = $exerciseRow && is_array($exerciseRow->config) ? ($exerciseRow->config['questions'] ?? []) : [];
-        $stageQuestion = null;
-        if (!empty($questions)) {
-            foreach ($questions as $q) {
-                if ($solutionId && ($q['id'] ?? null) === $solutionId) {
-                    $stageQuestion = $q;
-                    break;
-                }
-            }
-            if (!$stageQuestion) {
-                $stageQuestion = $questions[0];
-            }
-        }
+        $stageQuestion = $this->stageQuestion($problem, $part, $solutionId);
 
         $answerScript = $part === 'DDL'
             ? (string) ($data['ddl'] ?? $data['script'] ?? '')
@@ -1504,7 +1497,7 @@ class ProblemWorkspaceService
             'seedData'    => $seedSql,
             'prepareOnly' => $prepareOnly,
             'question'    => [
-                'id'        => $stageQuestion['id'] ?? 'q1',
+                'id'        => $stageQuestion['id'],
                 'answer'    => $answerScript,
                 'startFrom' => $stageQuestion['startFrom'] ?? $stageQuestion['start_from'] ?? ($part === 'DDL' ? 'empty' : 'provided'),
                 'setupDdl'  => $stageQuestion['setupDdl'] ?? $stageQuestion['setup_ddl'] ?? '',
@@ -1513,9 +1506,7 @@ class ProblemWorkspaceService
             ],
         ], $schemaName, persist: true);
 
-        if ($stageQuestion && isset($stageQuestion['id'])) {
-            $result['questionId'] = $stageQuestion['id'];
-        }
+        $result['questionId'] = $stageQuestion['id'];
 
         return $result;
     }
@@ -1603,19 +1594,6 @@ class ProblemWorkspaceService
             ->filter(fn ($s) => $s->enabled && trim((string) $s->query) !== '')
             ->values();
 
-        if ($sols->isEmpty()) {
-            $tc = $problem->testCases->sortBy('order_index')->first();
-            $legacyQuery = trim((string) ($tc?->expected_query ?? ''));
-            if ($legacyQuery !== '') {
-                $sols = collect([(object) [
-                    'id'          => '__base_sql__',
-                    'description' => '',
-                    'query'       => $legacyQuery,
-                    'expected'    => is_array($problem->expected) ? $problem->expected : null,
-                ]]);
-            }
-        }
-
         if (is_array($selection) && isset($selection['SQL']['questionIds'])) {
             $allowed = array_flip($selection['SQL']['questionIds']);
             $sols = $sols->filter(fn ($s) => isset($allowed[$s->id]))->values();
@@ -1624,52 +1602,34 @@ class ProblemWorkspaceService
         return $sols;
     }
 
-    public function resolveStageQuestionsForGrading(
-        Problem $problem,
-        string $part,
-        string $schemaSql,
-        string $seedSql,
-        ?array $selection = null
-    ): array {
+    /** Câu DDL/DML/Trigger của bài toán (chỉ câu có đáp án), lọc theo đề của sinh viên nếu có. */
+    public function resolveStageQuestionsForGrading(Problem $problem, string $part, ?array $selection = null): array
+    {
         $part = strtoupper($part);
         $exRow = $problem->relationLoaded('stageExercises')
             ? $problem->stageExercises->firstWhere('part', $part)
             : ProblemStageExercise::where('problem_id', $problem->id)->where('part', $part)->first();
         $questions = $exRow && is_array($exRow->config) ? ($exRow->config['questions'] ?? []) : [];
+        $questions = array_values(array_filter($questions, fn ($q) => trim((string) ($q['answer'] ?? '')) !== ''));
 
-        $selectedIds = (is_array($selection) && isset($selection[$part]['questionIds']))
-            ? $selection[$part]['questionIds']
-            : null;
-
-        if ($part === 'DDL' && trim($schemaSql) !== '' && (empty($questions) || (is_array($selectedIds) && in_array('__base_ddl__', $selectedIds, true)))) {
-            array_unshift($questions, [
-                'id'        => '__base_ddl__',
-                'name'      => 'create_tables.sql',
-                'answer'    => $schemaSql,
-                'startFrom' => 'empty',
-                'setupDdl'  => '',
-                'setupDml'  => '',
-                'probes'    => [],
-            ]);
-        }
-
-        if ($part === 'DML' && trim($schemaSql) !== '' && trim($seedSql) !== '' && (empty($questions) || (is_array($selectedIds) && in_array('__base_dml__', $selectedIds, true)))) {
-            array_unshift($questions, [
-                'id'        => '__base_dml__',
-                'answer'    => $seedSql,
-                'startFrom' => 'structure',
-                'setupDdl'  => '',
-                'setupDml'  => '',
-                'probes'    => [],
-            ]);
-        }
-
-        if (is_array($selectedIds)) {
-            $allowed = array_flip($selectedIds);
+        if (is_array($selection) && isset($selection[$part]['questionIds'])) {
+            $allowed = array_flip($selection[$part]['questionIds']);
             $questions = array_values(array_filter($questions, fn ($q) => isset($allowed[$q['id'] ?? ''])));
         }
 
         return $questions;
+    }
+
+    /** Câu được yêu cầu (không chỉ rõ thì câu đầu tiên); 422 khi bài toán không có câu đó. */
+    protected function stageQuestion(Problem $problem, string $part, ?string $questionId): array
+    {
+        $questions = $this->resolveStageQuestionsForGrading($problem, $part);
+        $question = $questionId
+            ? collect($questions)->first(fn ($q) => ($q['id'] ?? null) === $questionId)
+            : ($questions[0] ?? null);
+        abort_if($question === null, 422, 'Không tìm thấy câu hỏi trong bài toán này.');
+
+        return $question + ['id' => 'q1'];
     }
 
     /**
@@ -1719,30 +1679,13 @@ class ProblemWorkspaceService
         $schemaSql = $script?->create_script ?? '';
         $seedSql = $script?->insert_script ?? '';
 
-        $stageQuestion = null;
-        if ($solutionId === '__base_ddl__' || $solutionId === '__base_dml__') {
-            $resolvedBase = $this->resolveStageQuestionsForGrading($problem, $part, $schemaSql, $seedSql, [$part => ['questionIds' => [$solutionId]]]);
-            $stageQuestion = $resolvedBase[0] ?? null;
-        }
-        if (!$stageQuestion) {
-            $exerciseRow = ProblemStageExercise::where('problem_id', $problem->id)->where('part', $part)->first();
-            $questions = $exerciseRow && is_array($exerciseRow->config) ? ($exerciseRow->config['questions'] ?? []) : [];
-            foreach ($questions as $q) {
-                if ($solutionId && ($q['id'] ?? null) === $solutionId) {
-                    $stageQuestion = $q;
-                    break;
-                }
-            }
-            if (!$stageQuestion && !empty($questions)) {
-                $stageQuestion = $questions[0];
-            }
-        }
+        $stageQuestion = $this->stageQuestion($problem, $part, $solutionId);
 
         $studentScript = (string) ($data['script'] ?? ($part === 'DDL'
             ? ($data['ddl'] ?? $data['query'] ?? '')
             : ($part === 'DML' ? ($data['dml'] ?? $data['query'] ?? '') : ($data['trigger'] ?? $data['query'] ?? ''))));
 
-        $expectedAnswer = $stageQuestion['answer'] ?? ($part === 'DDL' ? $schemaSql : ($part === 'DML' ? $seedSql : ''));
+        $expectedAnswer = $stageQuestion['answer'];
         $startFrom = $stageQuestion['startFrom'] ?? $stageQuestion['start_from'] ?? ($part === 'DDL' ? 'empty' : 'provided');
         $setupDdl = $stageQuestion['setupDdl'] ?? $stageQuestion['setup_ddl'] ?? '';
         $setupDml = $stageQuestion['setupDml'] ?? $stageQuestion['setup_dml'] ?? '';
@@ -1756,7 +1699,7 @@ class ProblemWorkspaceService
             'seedData'    => $seedSql,
             'prepareOnly' => false,
             'question'    => [
-                'id'        => $stageQuestion['id'] ?? 'q1',
+                'id'        => $stageQuestion['id'],
                 'answer'    => $studentScript,
                 'startFrom' => $startFrom,
                 'setupDdl'  => $setupDdl,
@@ -1777,7 +1720,7 @@ class ProblemWorkspaceService
                 'seedData'    => $seedSql,
                 'prepareOnly' => false,
                 'question'    => [
-                    'id'        => $stageQuestion['id'] ?? 'q1',
+                    'id'        => $stageQuestion['id'],
                     'answer'    => $expectedAnswer,
                     'startFrom' => $startFrom,
                     'setupDdl'  => $setupDdl,
@@ -1801,7 +1744,7 @@ class ProblemWorkspaceService
         }
 
         $score = $status === 'Accepted' ? 100 : 0;
-        $qid = $stageQuestion['id'] ?? $solutionId;
+        $qid = $stageQuestion['id'];
         $subId = (string) Str::uuid();
         Submission::create([
             'id'            => $subId,
@@ -1839,7 +1782,7 @@ class ProblemWorkspaceService
             ['sections' => [$section]]
         );
 
-        $scoreVisible = !$activity || (bool) $activity->show_scores_after_submit;
+        $scoreVisible = ScoreVisibility::immediate($activity);
         // Trong kỳ thi, đúng/sai của câu luôn hiện (đó là mục đích nộp từng câu); chỉ điểm số phụ thuộc "Hiện điểm sau khi nộp".
         $resultVisible = $scoreVisible || $this->isExamActivity($activity);
 
@@ -1848,7 +1791,7 @@ class ProblemWorkspaceService
             'questionId'      => $qid,
             'questionOnly'    => true,
             'status'          => $resultVisible ? $status : 'Submitted',
-            'message'         => $resultVisible ? $msg : 'Your submission has been saved. Scores are hidden by your instructor.',
+            'message'         => $resultVisible ? $msg : 'Your submission has been saved and is awaiting grading.',
             'passed'          => $resultVisible ? $passed : 0,
             'total'           => $total,
             'score'           => $scoreVisible ? $score : null,
@@ -1915,6 +1858,9 @@ class ProblemWorkspaceService
 
             if ($part === 'SQL') {
                 $sols = $this->resolveSqlSolutionsForGrading($problem, $selection);
+                if ($sols->isEmpty()) {
+                    continue;
+                }
 
                 $solIds = $sols->pluck('id')->all();
                 $extractedSql = $this->extractQuestionScripts($rawPartScript, $solIds);
@@ -1987,7 +1933,10 @@ class ProblemWorkspaceService
                     'questions' => $qResults,
                 ];
             } elseif (in_array($part, ['DDL', 'DML', 'TRIGGER'], true)) {
-                $questions = $this->resolveStageQuestionsForGrading($problem, $part, $schemaSql, $seedSql, $selection);
+                $questions = $this->resolveStageQuestionsForGrading($problem, $part, $selection);
+                if ($questions === []) {
+                    continue;
+                }
 
                 $qResults = [];
                 $partPassed = 0;
@@ -2098,6 +2047,8 @@ class ProblemWorkspaceService
             }
         }
 
+        abort_if($sections === [], 422, 'Bài toán này không có câu hỏi nào để nộp.');
+
         $outcomes = [];
         foreach ($sections as $section) {
             foreach ($section['questions'] ?? [] as $question) {
@@ -2131,13 +2082,13 @@ class ProblemWorkspaceService
             ['sections' => $sections]
         );
 
-        $scoreVisible = !$activity || (bool) $activity->show_scores_after_submit;
+        $scoreVisible = ScoreVisibility::immediate($activity);
 
         return [
             'id'              => $subId,
             'sections'        => $scoreVisible ? $sections : [],
             'status'          => $scoreVisible ? $overallResult : 'Submitted',
-            'message'         => $scoreVisible ? $feedback : 'Your submission has been saved. Scores are hidden by your instructor.',
+            'message'         => $scoreVisible ? $feedback : 'Your submission has been saved and is awaiting grading.',
             'score'           => $scoreVisible ? $score : null,
             'maxScore'        => $maximum,
             'scoreVisible'    => $scoreVisible,

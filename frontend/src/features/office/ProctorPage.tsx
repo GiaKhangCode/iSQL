@@ -1,3 +1,4 @@
+import { promptText } from "@/shared/ui/confirm";
 import {TranslatedText} from "@/shared/ui/TranslatedText";
 import {useLanguage} from "@/shared/context/LanguageContext";
 import {useEffect, useMemo, useState} from "react";
@@ -555,13 +556,11 @@ export function ProctorExamDashboard({
     browserCode: string,
     studentName?: string
   ) => {
-    const reason = window.prompt(
-      t("Nhập lý do duyệt đổi thiết bị/trình duyệt ({code}) cho {name}:", {
-        code: browserCode,
-        name: studentName || "",
-      }),
-      t("Xác nhận thí sinh đổi máy tại phòng thi")
-    )?.trim();
+    const reason = (await promptText({
+      title: t("Duyệt đổi thiết bị"),
+      message: t("Nhập lý do duyệt đổi thiết bị/trình duyệt ({code}) cho {name}:", { code: browserCode, name: studentName || "" }),
+      defaultValue: t("Xác nhận thí sinh đổi máy tại phòng thi"),
+    }))?.trim();
     if (!reason) return;
 
     setApprovingBrowserId(browserId);

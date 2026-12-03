@@ -51,8 +51,8 @@ const DEFAULT_TRANSCRIPT: CourseGrade[] = [
 
 const statusesVi: Record<string, string> = {
   in_progress: "Đang làm bài",
-  pending: "Chờ chấm điểm",
-  unpublished: "Chưa công bố điểm",
+  pending: "Chờ chấm",
+  unpublished: "Chờ chấm",
   graded: "Đã công bố điểm",
   not_submitted: "Chưa nộp bài",
 };
@@ -60,7 +60,7 @@ const statusesVi: Record<string, string> = {
 const statusesEn: Record<string, string> = {
   in_progress: "In progress",
   pending: "Pending grading",
-  unpublished: "Scores not published",
+  unpublished: "Awaiting grading",
   graded: "Published",
   not_submitted: "Not submitted",
 };

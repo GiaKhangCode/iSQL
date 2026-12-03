@@ -13,7 +13,6 @@ import "@/styles/problem-question-content.css";
 
 export type ProblemQuestion = {
   id: string; description?: string;
-  kind?: "schema" | "seed";
   startFrom?: "empty" | "structure" | "provided";
   hasSetup?: boolean;
   gradingMode?: "exact" | "behavior";
@@ -80,7 +79,7 @@ export function ProblemQuestionContent({ problem, part, questions = [], selected
       </div>}
     </div>}
     {question ? <section className="problem-active-question" aria-label={tr("Current question")}>
-      <ProblemMarkdown>{question.kind ? tr(question.description || "") : question.description?.trim() || problem.description?.trim() || tr("No question description has been provided.")}</ProblemMarkdown>
+      <ProblemMarkdown>{question.description?.trim() || problem.description?.trim() || tr("No question description has been provided.")}</ProblemMarkdown>
     </section> : context}
     {part === "TRIGGER" && <p className="problem-stage-guidance"><TranslatedText>{tr(question?.gradingMode === "behavior" ? "Trigger grading fires hidden test scenarios and compares the resulting data with the reference. Code formatting and names do not matter." : "Trigger grading uses exact reference code, allowing only outer whitespace and Windows newline differences.")}</TranslatedText></p>}
     {(part !== "SQL" || question?.hasSetup) && <p className="problem-stage-guidance">

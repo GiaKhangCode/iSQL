@@ -53,7 +53,7 @@ const GROUPS: PermissionGroup[] = [
     label: "Chấm điểm & thống kê",
     hint: "Kết quả học tập",
     permissions: [
-      { code: "results.grade", label: "Chấm bài và xem kết quả", description: "Xem bài làm, chấm điểm, công bố điểm và phúc khảo trong phạm vi được phụ trách." },
+      { code: "results.grade", label: "Chấm bài và xem kết quả", description: "Xem bài làm, chấm điểm và phúc khảo trong phạm vi được phụ trách." },
       { code: "results.view_all", label: "Xem kết quả mọi lớp", description: "Xem bài làm và thống kê của tất cả các lớp, không chấm điểm (dành cho trưởng bộ môn)." },
       { code: "statistics.view", label: "Thống kê lớp phụ trách", description: "Xem thống kê các lớp mình phụ trách (tab Thống kê của giảng viên)." },
       { code: "results.regrade", label: "Chấm phúc khảo", description: "Được phân công và chấm phúc khảo (tab Phúc khảo của giảng viên)." },

@@ -40,8 +40,8 @@ try {
     schema: "CREATE TABLE Customers (Id INT PRIMARY KEY);",
     databaseDescription: [{ tableName: "Customers", attributes: "Id", predicate: "Customer records" }],
     testCases: [{ seedData: "INSERT INTO Customers (Id) VALUES (1);", isHidden: false },{seedData:"INSERT INTO Customers (Id) VALUES (99);",isHidden:true}],
-    ddlExercise: {questions:[{id:"alter",name:"alter.sql",description:"Add a phone column",answer:"SECRET ANSWER"}]},
-    dmlExercise: {questions:[{id:"update",name:"update.sql",description:"Update customers",answer:"SECRET ANSWER"}]},
+    ddlExercise: {questions:[{id:"alter",description:"Add a phone column",answer:"SECRET ANSWER"},{id:"index",description:"Add an index",answer:"SECRET ANSWER"}]},
+    dmlExercise: {questions:[{id:"update",description:"Update customers",answer:"SECRET ANSWER"},{id:"insert",description:"Insert customers",answer:"SECRET ANSWER"}]},
     sqlSolutions: [{ id: "q", name: "Answer", query: "SELECT Id FROM Customers", enabled: true, timeLimitMs: 1500 }],
     expectedOutputs: [{ columns: ["Id"], rows: [[1]] }],
   };
@@ -51,11 +51,10 @@ try {
   const section = part => document.getElementById('builder-settings-'+part);
   const master = part => section(part).closest('.builder-settings-section').querySelector('.builder-settings-part-toggle');
   const question = name => document.querySelector(`.builder-settings-question input[aria-label="Chọn ${name}"]`);
-  assert.deepEqual(globalThis.currentSelection.DDL,['__base_ddl__','alter']);
-  assert.deepEqual(globalThis.currentSelection.DML,['__base_dml__','update']);
+  assert.deepEqual(globalThis.currentSelection.DDL,['alter','index']);
+  assert.deepEqual(globalThis.currentSelection.DML,['update','insert']);
   assert.deepEqual(globalThis.currentSelection.SQL,['q']);
   assert.ok(section('DDL').textContent.includes('Add a phone column'));
-  assert.ok(section('DDL').textContent.includes('Tạo bảng và khai báo khóa'));
   for(const part of ['DDL','DML','SQL']) {
     assert.ok(!section(part).textContent.includes('Customer exercise statement'),'Sections contain questions, without the general statement');
     assert.equal(section(part).querySelector('.database-schema-panel,.builder-settings-data'),null,'Reference metadata and seed rows are outside question sections');
@@ -68,25 +67,24 @@ try {
   assert.deepEqual(visibilityChecks.map(box=>box.checked),[true,true],'Students see the structure and the description by default');
   await click(visibilityChecks[0]); await click(visibilityChecks[1]);
   assert.deepEqual([...document.querySelectorAll('.builder-database-student-visibility input[type="checkbox"]')].map(box=>box.checked),[false,false],'Unticking hides them from students');
-  await click(question('Câu hỏi 2 · Add a phone column'));
-  assert.deepEqual(globalThis.currentSelection.DDL,['__base_ddl__']);
+  await click(question('Câu hỏi 2 · Add an index'));
+  assert.deepEqual(globalThis.currentSelection.DDL,['alter']);
   assert.ok(master('DDL').indeterminate,'Partial selection is visible in the section checkbox');
   await click(master('DML'));
   assert.equal(master('DML').checked,false);
-  await click(question('Câu hỏi 2 · Update customers'));
+  await click(question('Câu hỏi 1 · Update customers'));
   assert.deepEqual(globalThis.currentSelection.DML,['update'],'Picking one question enables just that question');
   assert.equal(master('DML').checked,true);
   await click(section('DML').querySelector('.builder-settings-select-all'));
-  assert.deepEqual(globalThis.currentSelection.DML,['__base_dml__','update']);
+  assert.deepEqual(globalThis.currentSelection.DML,['update','insert']);
   await click(document.getElementById('builder-db-data'));
   assert.ok(document.querySelector('.builder-database-reference .data-table').textContent.includes('1'));
   const datasets=()=>[...document.querySelectorAll('.builder-settings-dataset-heading button')];
   await click(datasets()[0]);
-  assert.ok(document.querySelector('.builder-problem-settings-footer button').disabled,'An import question needs a visible target dataset');
   await click(datasets()[1]);
   assert.equal(document.querySelector('.builder-problem-settings-footer button').disabled,false);
   await click(document.querySelector('.builder-problem-settings-footer button'));
-  assert.deepEqual(globalThis.added.selection.DDL,['__base_ddl__']);
+  assert.deepEqual(globalThis.added.selection.DDL,['alter']);
   assert.deepEqual(globalThis.added.datasetVisibility,{'1':false,'2':true});
   for(const part of ['DDL','DML','SQL']) await click(master(part));
   assert.ok(document.querySelector('.builder-problem-settings-footer button').disabled);

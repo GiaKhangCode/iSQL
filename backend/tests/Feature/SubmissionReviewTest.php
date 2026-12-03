@@ -385,7 +385,7 @@ class SubmissionReviewTest extends TestCase
         $this->assertSame('Điểm số: 3 / 8.', $this->notificationsOf($this->student)->sole()->message);
     }
 
-    public function test_the_notification_hides_the_score_while_scores_are_hidden(): void
+    public function test_no_notification_is_sent_while_the_exam_score_is_hidden(): void
     {
         $this->activity->update(['show_scores_after_submit' => false, 'examination_id' => 'HIDE-' . uniqid()]);
 
@@ -393,7 +393,7 @@ class SubmissionReviewTest extends TestCase
         Sanctum::actingAs($this->makeAccount('instructor', ['results.view_all', 'results.grade']));
         $this->review(['finalScore' => 7, 'feedback' => 'Bí mật'])->assertOk();
 
-        $this->assertSame('Bài nộp đã được chấm. Giáo viên đang ẩn điểm của hoạt động này.', $this->notificationsOf($this->student)->sole()->message);
+        $this->assertCount(0, $this->notificationsOf($this->student));
     }
 
     public function test_regrade_results_use_a_different_title(): void

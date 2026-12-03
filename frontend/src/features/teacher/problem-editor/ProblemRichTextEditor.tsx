@@ -1,3 +1,4 @@
+import { promptText } from "@/shared/ui/confirm";
 import {Select} from "@/shared/ui/Select";
 import { markdownToolbarEdit } from "@/shared/lib/markdown-richtext/markdownToolbar";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
@@ -163,9 +164,10 @@ export function ProblemRichTextEditor({ value, label, onChange, onOpenExpanded, 
     }
   };
 
-  const insertLink = () => {
+  const insertLink = async () => {
+    const askUrl = () => promptText({ title: t("Insert link"), message: t("Enter a link URL"), defaultValue: "https://" });
     if (markdownMode) {
-      const rawHref = window.prompt(t("Enter a link URL"), "https://");
+      const rawHref = await askUrl();
       const href = rawHref && safeHref(rawHref);
       if (href) runMarkdownCommand("createLink", href);
       return;
@@ -174,11 +176,16 @@ export function ProblemRichTextEditor({ value, label, onChange, onOpenExpanded, 
     if (!editor) return;
     const selection = window.getSelection();
     const selected = selection?.toString() || "";
-    const rawHref = window.prompt(t("Enter a link URL"), "https://");
+    const savedRange = selection?.rangeCount ? selection.getRangeAt(0).cloneRange() : null;
+    const rawHref = await askUrl();
     if (!rawHref) return;
     const href = safeHref(rawHref);
     if (!href) return;
     editor.focus({ preventScroll: true });
+    if (savedRange) {
+      selection?.removeAllRanges();
+      selection?.addRange(savedRange);
+    }
     if (!selected && selection?.rangeCount) {
       document.execCommand("insertText", false, href);
       const currentSelection = window.getSelection();
