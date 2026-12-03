@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Services\Grading\ScoreVisibility;
 use App\Jobs\GradeActivityAttemptJob;
 use App\Models\ActivityAttempt;
 use App\Models\Assignment;
@@ -559,13 +560,14 @@ class ActivityAttemptService
             if (!$sub) {
                 continue;
             }
+            $visible = ScoreVisibility::visible($activity, $sub);
             $results[] = [
                 'problemId'    => (string) $member->problem_id,
                 'submissionId' => (string) $sub->id,
-                'status'       => $activity->show_scores_after_submit ? $sub->result : 'Submitted',
-                'score'        => $activity->show_scores_after_submit ? (float) $sub->score : null,
+                'status'       => $visible ? $sub->result : 'Submitted',
+                'score'        => $visible ? (float) (ScoreVisibility::isExam($activity) ? $sub->evaluated_score : $sub->score) : null,
                 'maxScore'     => (float) $member->points,
-                'scoreVisible' => (bool) $activity->show_scores_after_submit,
+                'scoreVisible' => $visible,
             ];
         }
 
@@ -606,7 +608,7 @@ class ActivityAttemptService
             'problemIds'            => array_values($problemIds),
             'closesAt'              => $activity->closes ? $activity->closes->toISOString() : null,
             'serverNow'             => now()->toISOString(),
-            'showScoresAfterSubmit' => (bool) $activity->show_scores_after_submit,
+            'showScoresAfterSubmit' => ScoreVisibility::immediate($activity),
             'maxSubmissions'        => $activity->max_submissions,
             'submissionCounts'      => (object) $submissionCounts,
             'status'                => $resolvedStatus,

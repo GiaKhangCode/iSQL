@@ -127,21 +127,7 @@ try{
     assert.equal(active().querySelector('.workspace-reference-questions'),null,'Database panes do not repeat unrelated DQL questions');
     assert.equal(active().querySelector('.problem-database-description'),null,'Database panes contain visual tables, not repeated predicates');
   }
-  globalThis.__studentReadingProblem={...studentProblem,
-    ddlChecks:[{id:'__base_ddl__',name:'create_tables.sql',kind:'schema',startFrom:'empty',description:'Create all tables and declare their primary and foreign keys.'}],
-    dmlChecks:[{id:'__base_dml__',name:'insert_data.sql',kind:'seed',startFrom:'structure',description:'Insert the original sample data into all tables.'}]};
-  localStorage.clear(); // A fresh workspace starts on the generated CREATE question.
-  await api.act(async()=>api.student(root,'defaults'));
-  await click([...active().querySelectorAll('.workspace-pane-tabs [role="tab"]')].find(tab=>tab.textContent==='Mô tả'));
-  assert.ok(active().querySelector('.problem-active-question').textContent.includes('khóa chính'));
-  await click([...active().querySelectorAll('.workspace-pane-tabs [role="tab"]')].find(tab=>tab.textContent==='Cơ sở dữ liệu'));
-  assert.ok(active().querySelector('.database-schema-list'),'The generated CREATE exercise has a visible target structure');
-  assert.equal(active().querySelector('.workspace-database-data'),null,'CREATE reference does not mix in seed rows');
-  await click(nav('DML'));
-  assert.ok(active().querySelector('.stage-target-dataset .data-table').textContent.includes('101'),'The generated import exercise presents target rows visually');
-  assert.ok(!active().querySelector('.stage-target-dataset').textContent.includes('999'),'Generated import exercises never show hidden target rows');
-  assert.equal(active().querySelector('.stage-target-dataset textarea'),null,'The target shows data, without giving students the INSERT answer');
-  console.log('PASS: three-section preview, independent drafts, hidden data and original-database CREATE/import exercise targets.');
+  console.log('PASS: three-section preview, independent drafts and hidden data.');
 }finally{
   if(root)await api.act(async()=>root.unmount());
   await unlink(filename).catch(()=>{});dom.window.close();

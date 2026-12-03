@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Services\Grading\ScoreVisibility;
 use App\Models\ActivityAttempt;
 use App\Models\Assignment;
 use App\Models\AssignmentProblem;
@@ -19,8 +20,8 @@ use App\Services\Grading\ExamQuestionSheet;
  * Dựng các phản hồi JSON về bài nộp: một dòng trong danh sách của sinh viên, màn xem chi tiết (cho sinh viên và
  * cho giảng viên), bài làm chưa nộp và văn bản đáp án mẫu. Tên khóa là hợp đồng với frontend (studentApi, teacherService).
  *
- * Che điểm: khi hoạt động ẩn điểm (show_scores_after_submit = false) sinh viên không thấy điểm, nhận xét, trạng thái
- * chấm và kết quả từng câu; nhân sự luôn thấy.
+ * Che điểm: sinh viên chỉ thấy điểm, nhận xét và kết quả theo quy tắc ở ScoreVisibility (bài thi: chỉ phần giảng
+ * viên chấm, sau khi đã chấm và kỳ thi bật công bố điểm); nhân sự luôn thấy.
  */
 class SubmissionViewService
 {
@@ -42,7 +43,8 @@ class SubmissionViewService
         ?WorkspaceSubmissionResult $ws,
         ?ExamRegrade $regrade = null
     ): array {
-        $scoreVisible = !$activity || (bool) $activity->show_scores_after_submit;
+        $scoreVisible = ScoreVisibility::visible($activity, $sub);
+        $manualOnly = ScoreVisibility::isExam($activity);
         $maxScore = $ap ? (float) $ap->points : 100.0;
         $sections = ($ws && is_array($ws->sections)) ? $ws->sections : null;
         if (is_array($sections)) {
@@ -101,19 +103,23 @@ class SubmissionViewService
             'contextTitle'     => $activity ? (string) $activity->title : (string) ($sub->context ?: 'Practice'),
             'result'           => $scoreVisible ? (string) ($sub->result ?: 'Submitted') : 'Submitted',
             'time'             => $sub->submitted_at ? $sub->submitted_at->diffForHumans() : 'Just now',
-            'score'            => $scoreVisible ? ($sub->score !== null ? (float) $sub->score : null) : null,
+            'score'            => $scoreVisible && ($manualOnly ? $sub->evaluated_score : $sub->score) !== null
+                ? (float) ($manualOnly ? $sub->evaluated_score : $sub->score)
+                : null,
+            // Bài thi chỉ cho sinh viên xem phần giảng viên chấm.
+            'autoGradeVisible' => $scoreVisible && !$manualOnly,
             'maxScore'         => $maxScore,
             'evaluatedScore'   => $scoreVisible ? ($sub->evaluated_score !== null ? (float) $sub->evaluated_score : null) : null,
             'feedback'         => $scoreVisible ? $sub->feedback : null,
             'submittedAt'      => $sub->submitted_at ? $sub->submitted_at->toISOString() : null,
             'query'            => (string) ($sub->query_text ?? ''),
             'database'         => (string) ($sub->database_type ?: 'SQL Server'),
-            'sections'         => ($scoreVisible && $sections) ? $sections : null,
+            'sections'         => ($scoreVisible && $sections) ? ($manualOnly ? ScoreVisibility::manualSections($sections) : $sections) : null,
             'scoreVisible'     => $scoreVisible,
             'questionOnly'     => $questionOnly,
             'questionPart'     => $questionPart,
             'questionId'       => $questionId,
-            'questionScore'    => $scoreVisible ? $questionScore : null,
+            'questionScore'    => $scoreVisible && !$manualOnly ? $questionScore : null,
             'submittedScript'  => $questionOnly ? (string) ($sub->query_text ?? '') : null,
             'canAppeal'        => $canAppeal,
             'appealStatus'     => $appealStatus,
@@ -144,7 +150,8 @@ class SubmissionViewService
         $regradeReviewer = $regrade ? User::find($regrade->assigned_instructor_id) : null;
 
         $isStaff = $this->staff->isStaff($viewer);
-        $scoresVisible = $isStaff || !$activity || (bool) $activity->show_scores_after_submit;
+        $scoresVisible = $isStaff || ScoreVisibility::visible($activity, $sub);
+        $manualOnly = !$isStaff && ScoreVisibility::isExam($activity);
 
         $refSol = ($isStaff && $problem && $student)
             ? $this->referenceSolutionText($problem, $parts, $student, $activity, $ap)
@@ -198,7 +205,7 @@ class SubmissionViewService
         $events = ($examAttempt && is_array($examAttempt->violations)) ? $examAttempt->violations : [];
         $departureCount = count(array_filter($events, fn ($e) => is_array($e) && ($e['kind'] ?? '') === 'focus_lost'));
 
-        $autoScore = $scoresVisible ? (float) ($sub->score ?? 0) : null;
+        $autoScore = $scoresVisible && !$manualOnly ? (float) ($sub->score ?? 0) : null;
         $finalScore = $scoresVisible && $sub->evaluated_score !== null ? (float) $sub->evaluated_score : null;
 
         return [
@@ -215,7 +222,7 @@ class SubmissionViewService
             'status'            => $scoresVisible ? $this->reviewService->reviewStatus($sub, $regrade) : 'Submitted',
             'isSubmitted'       => true,
             'attempts'          => (string) $officialRows->count(),
-            'score'             => $autoScore ?? 0,
+            'score'             => ($manualOnly ? $finalScore : $autoScore) ?? 0,
             'autoScore'         => $autoScore,
             'maxScore'          => $ap ? (float) $ap->points : 100.0,
             'evaluatedScore'    => $finalScore,
@@ -245,7 +252,9 @@ class SubmissionViewService
             ] : null,
             'workspaceParts'    => $parts,
             // Kết quả từng câu (kể cả bảng kết quả mong đợi) chỉ trả cho sinh viên khi điểm đã được công bố.
-            'sections'          => ($scoresVisible && $ws && is_array($ws->sections)) ? $ws->sections : [],
+            'sections'          => ($scoresVisible && $ws && is_array($ws->sections))
+                ? ($manualOnly ? ScoreVisibility::manualSections($ws->sections) : $ws->sections)
+                : [],
             'reviewSections'    => $reviewSections,
             'attemptHistory'    => $history,
             'examEvents'        => $events,
@@ -466,11 +475,6 @@ class SubmissionViewService
                     }
                 }
             }
-        }
-
-        if (empty($blocks)) {
-            $tc = $problem->testCases->sortBy('order_index')->first();
-            return (string) ($tc?->expected_query ?? '');
         }
 
         return implode("\n\n", $blocks);

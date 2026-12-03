@@ -9,7 +9,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 /**
- * Bài nộp: danh sách / chi tiết, chấm bài, công bố điểm và hồ sơ sinh viên. Logic nằm ở
+ * Bài nộp: danh sách / chi tiết, chấm bài và hồ sơ sinh viên. Logic nằm ở
  * SubmissionQueryService, SubmissionGradingService và StudentProfileService. Phúc khảo xem RegradeAssignmentController.
  *
  * Các khóa đầu vào có nhiều cách viết (finalScore / final_score / evaluatedScore / evaluated_score,

@@ -1,4 +1,5 @@
 import {formatPoints} from "@/shared/lib/sql/formatPoints";
+import { ManualQuestionGrade } from "@/shared/components/SubmissionQuestions";
 import { TranslatedText } from "@/shared/ui/TranslatedText";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { DataGrid, Loading, Status } from "@/shared/ui/ui";
@@ -117,15 +118,16 @@ export function WorkspaceSubmissionPanel({attempts,part,questionId,busy,notice,s
     const questionResultShown=Boolean(overall.questionOnly && overall.sections?.length);
     const hidden=overall.scoreVisible===false && attempt.kind==="submit" && !questionResultShown;
     const section=hidden?undefined:overall.sections?.find(item=>item.part===effectivePart);
-    const result=section || overall;
-    const questionResult=!hidden && id?result.questions?.find(item=>item.id===id):undefined;
+    // Bài thi đã chấm: sections chỉ có điểm giảng viên chấm, không có trạng thái hay kết quả chấm tự động.
+    const result=section?.status!=null ? section : overall;
+    const questionResult=!hidden && id?(section || overall).questions?.find(item=>item.id===id):undefined;
     const legacyMessage=!section && overall.sections==null && attempt.kind==="submit" ? overall.message.match(new RegExp(`(?:^|\\s)${effectivePart}: ([\\s\\S]*?)(?= (?:DDL|DML|SQL|Score):|$)`))?.[1]:undefined;
     return <article className="workspace-attempt" key={attempt.id}>
       <header><strong><TranslatedText>{tr(attempt.kind==="submit"?(overall.questionOnly?"Saved question":"Submission"):"Run result")}</TranslatedText></strong></header>
-      {attempt.kind==="submit" && overall.scoreVisible!=null && !(questionResultShown && overall.score==null) && <p className="workspace-overall-score"><strong><TranslatedText>{tr(overall.questionOnly?"Provisional score":"Overall score")}</TranslatedText></strong> · <TranslatedText>{hidden?tr("Score hidden by instructor"):overall.score==null?tr("Awaiting grading"):`${formatPoints(overall.score)}/${formatPoints(overall.maxScore??100)}`}</TranslatedText></p>}
+      {attempt.kind==="submit" && overall.scoreVisible!=null && !(questionResultShown && overall.score==null) && <p className="workspace-overall-score"><strong><TranslatedText>{tr(overall.questionOnly?"Provisional score":"Overall score")}</TranslatedText></strong> · <TranslatedText>{hidden || overall.score==null?tr("Awaiting grading"):`${formatPoints(overall.score)}/${formatPoints(overall.maxScore??100)}`}</TranslatedText></p>}
       {result.executionTimeMs!=null && <p className="workspace-execution-time"><TranslatedText>{tr("Execution time")}</TranslatedText> · {result.executionTimeMs.toFixed(2)} <TranslatedText>{tr("ms")}</TranslatedText></p>}
       {savedScript && <AttemptCode script={savedScript} submitted={attempt.kind==="submit"}/>}
-      {!hidden && questionResult ? <section className="workspace-question-grade">
+      {!hidden && questionResult && questionResult.ratio==null ? <ManualQuestionGrade result={questionResult}/> : !hidden && questionResult ? <section className="workspace-question-grade">
         <h3>{label} · {Math.round(questionResult.ratio*100)}%</h3>
         {questionResult.datasets.length ? questionResult.datasets.map(item=><div key={item.dataset} className={item.correct?"comparison-match":"comparison-different"}>
           <p><TranslatedText>{tr("Dataset")}</TranslatedText> {item.dataset}{questionResult.datasets.length>1 && <> · <TranslatedText>{tr(item.runtimeError?"Runtime Error":item.correct?"Accepted":"Wrong Answer")}</TranslatedText></>}</p>
@@ -151,11 +153,11 @@ export function WorkspaceSubmissionPanel({attempts,part,questionId,busy,notice,s
         const label=tr("Question {value0} {value1}",{value0:index+1,value1:WORKSPACE_PART_LABELS[effectivePart]});
         const latest=records[0]?.result;
         const submitted=attempts.find(attempt=>attempt.kind==="submit" && (!attempt.part || attempt.part===effectivePart) && attempt.result.questionId===question.id);
-        const failedSubmission=Boolean(submitted && (submitted.result.sections?.find(section=>section.part===effectivePart)?.questions?.find(item=>item.id===question.id)?.datasets.some(item=>item.runtimeError) || /error|runtime/i.test(submitted.result.sections?.find(section=>section.part===effectivePart)?.questions?.find(item=>item.id===question.id)?.status || submitted.result.status)));
+        const failedSubmission=Boolean(submitted && (submitted.result.sections?.find(section=>section.part===effectivePart)?.questions?.find(item=>item.id===question.id)?.datasets?.some(item=>item.runtimeError) || /error|runtime/i.test(submitted.result.sections?.find(section=>section.part===effectivePart)?.questions?.find(item=>item.id===question.id)?.status || submitted.result.status)));
         const staleRun=mode==="run" && effectivePart===part && question.id===questionId && currentScript!==undefined && currentScript.trim()!==records[0]?.script?.trim();
         const alreadySubmitted=!failedSubmission && Boolean(submitted?.script?.trim() && submitted.script.trim()===records[0]?.script?.trim());
         const savedSection=latest?.sections?.find(item=>item.part===effectivePart);
-        const status=latest?.scoreVisible===false && !latest.sections?.length?"Submitted":savedSection?.questions?.find(item=>item.id===question.id)?.status || latest?.status;
+        const status=latest?.scoreVisible===false && !latest.sections?.length?"Awaiting grading":savedSection?.questions?.find(item=>item.id===question.id)?.status || latest?.status;
         return <section ref={node=>{if(open)activeRow.current=node;}} key={question.id} className={`workspace-question-result-group${open?" is-open":""}`}>
           <div className="workspace-question-result-header"><button type="button" className="workspace-question-result-toggle" aria-expanded={open} aria-controls={`${prefix}-question-${index}`} onClick={()=>setOpenQuestion(open?"__closed__":question.id)}><span className="workspace-question-result-chevron" aria-hidden="true">›</span><strong>{label}</strong>{status?<Status value={status}/>:<span className="muted"><TranslatedText>{tr(mode==="run"?"Not run yet":"Not submitted")}</TranslatedText></span>}</button>{(mode==="run" || /error|runtime/i.test(status || "")) && onSubmitQuestion && records[0]?.script?.trim() && records[0].result.questionId && <SubmitQuestionButton key={`${records[0].id}-${staleRun}`} attempt={records[0]} onSubmit={onSubmitQuestion} submitted={!staleRun && mode==="run" && alreadySubmitted} busy={busy} retry={mode==="submit" || failedSubmission} stale={staleRun}/>}</div>
           <div className="workspace-question-result-slide" id={`${prefix}-question-${index}`} aria-hidden={!open}><div ref={node=>{if(node)node.inert=!open;}}>{visible.length?visible.map((attempt,attemptIndex)=>attemptIndex===0?renderAttempt(attempt,question.id,label):<details className="workspace-older-submission" key={attempt.id}><summary><TranslatedText>{tr("Earlier submission")}</TranslatedText> {visible.length-attemptIndex}</summary>{renderAttempt(attempt,question.id,label)}</details>):!busy && <p className="muted tiny"><TranslatedText>{tr(mode==="run"?"Run this question to see its result here.":"Your submission history will appear here.")}</TranslatedText></p>}</div></div>

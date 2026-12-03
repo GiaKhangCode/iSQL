@@ -22,7 +22,7 @@ final class PermissionCatalog
         'examination.manage'     => 'Lập kỳ thi chính thức, chia ca, gán lớp và phòng thi (tab Kỳ thi).',
         'exam.credentials'       => 'Cấp và xuất tài khoản thi tạm cho sinh viên.',
         'exam.proctor'           => 'Coi thi mọi lớp trong ca thi được phân công (tab Coi thi).',
-        'results.grade'          => 'Chấm bài, công bố điểm và xử lý phúc khảo bài của sinh viên được giao (tab Chấm bài).',
+        'results.grade'          => 'Chấm bài và xử lý phúc khảo bài của sinh viên được giao (tab Chấm bài).',
         'results.view_all'       => 'Xem bài làm và thống kê của mọi lớp (không chấm điểm).',
         'statistics.view'        => 'Xem thống kê các lớp mình phụ trách (tab Thống kê lớp).',
         'results.regrade'        => 'Được phân công và chấm phúc khảo (tab Phúc khảo của giảng viên).',

@@ -30,8 +30,8 @@ export function SubmissionDetails({
   // Điểm cuối cùng là điểm giảng viên đã chấm (evaluated_score); chưa ai chấm thì không lấy điểm tự động thay.
   const finalScore = submission.evaluatedScore ?? null;
   const scoreLabel = (score: number | null, ungradedLabel?: string) => {
-    if (submission.scoreVisible === false) return tr("Score hidden by instructor");
-    if (score == null) return ungradedLabel ?? tr("Score hidden by instructor");
+    if (submission.scoreVisible === false) return tr("Awaiting grading");
+    if (score == null) return ungradedLabel ?? tr("Awaiting grading");
     if (submission.result === "Pending review" || submission.result === "Not answered") return tr("Awaiting grading");
     return `${formatPoints(score)} / ${formatPoints(maximumScore)}`;
   };
@@ -51,7 +51,7 @@ export function SubmissionDetails({
               <TranslatedText>{tr(submission.source)}</TranslatedText>
               {(submission.contextTitle || submission.context) && (submission.contextTitle || submission.context) !== submission.source && <> · {submission.contextTitle || submission.context}</>}
             </p>
-            <Status value={submission.appealStatus || submission.result} />
+            <Status value={submission.scoreVisible === false ? "Awaiting grading" : submission.appealStatus || submission.result} />
           </div>
         </div>
         <section
@@ -59,10 +59,10 @@ export function SubmissionDetails({
           aria-label={tr("Submission evaluation")}
         >
           <div className="submission-score-grid">
-            <div>
+            {submission.scoreVisible !== false && submission.autoGradeVisible !== false && <div>
               <small><TranslatedText>{tr("Auto score")}</TranslatedText></small>
               <strong>{scoreLabel(submission.score)}</strong>
-            </div>
+            </div>}
             <div>
               <small><TranslatedText>{tr("Final score")}</TranslatedText></small>
               <strong>{scoreLabel(finalScore, "_")}</strong>

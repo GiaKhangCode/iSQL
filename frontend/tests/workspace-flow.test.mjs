@@ -197,11 +197,11 @@ try {
   assert.ok(!document.body.textContent.includes('DQL query matches'));
   assert.equal(document.querySelector('.workspace-result-comparison'),null,'Hidden grading snapshots must not reach the UI');
   await act(async()=>root.render(h(WorkspaceSubmissionPanel,{busy:false,notice:'',submissionsUsed:1,maxSubmissions:3,attempts:[{id:1,kind:'submit',result:{status:'Submitted',message:'Saved',scoreVisible:false,score:null,maxScore:25}}]})));
-  assert.ok(document.body.textContent.includes('Giáo viên đang ẩn điểm'));
+  assert.ok(document.body.textContent.includes('Chờ chấm'));
   assert.ok(document.body.textContent.includes('1 / 3'), 'The submission counter must display used and allowed attempts');
   assert.ok(!document.body.textContent.includes('0/25'), 'A hidden score must not appear as zero');
   await act(async()=>root.render(h(WorkspaceSubmissionPanel,{busy:false,notice:'',attempts:[{id:1,kind:'submit',result:{status:'Pending review',message:'Saved',scoreVisible:true,score:null,maxScore:25}}]})));
-  assert.ok(document.body.textContent.includes('Đang chờ chấm điểm'), 'Pending review must not look like a zero grade');
+  assert.ok(document.body.textContent.includes('Chờ chấm'), 'Pending review must not look like a zero grade');
   const questions = [{id:'q1',name:'first.sql',description:'Return the first customer.',timeLimitMs:5000,expectedSamples:[{dataset:1,table:{name:'First',columns:['id'],rows:[[11]]}}]},
     {id:'q2',name:'second.sql',description:'Count the customers.',timeLimitMs:900,expectedSamples:[{dataset:1,table:{name:'Second',columns:['total'],rows:[[22]]}}]}];
   const multi = {...problem,id:'multi',workspaceParts:['SQL'],sqlChecks:questions};

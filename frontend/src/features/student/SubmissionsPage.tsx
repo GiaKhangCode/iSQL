@@ -143,7 +143,7 @@ export function SubmissionsPage() {
                         <small>{s.contextTitle || s.context}</small>
                       </td>
                       <td>
-                        <Status value={s.appealStatus || s.result} />
+                        <Status value={s.scoreVisible === false ? "Awaiting grading" : s.appealStatus || s.result} />
                       </td>
                       <td className="muted">
                         <TranslatedText>{tr(submissionTimeLabel(s.submittedAt, uiLocale))}</TranslatedText>
@@ -176,7 +176,7 @@ export function SubmissionsPage() {
                       </b>
                       <small><TranslatedText>{tr(s.source)}</TranslatedText> · {s.contextTitle || s.context}</small>
                     </span>
-                    <Status value={s.appealStatus || s.result} />
+                    <Status value={s.scoreVisible === false ? "Awaiting grading" : s.appealStatus || s.result} />
                   </span>
                   <span className="submission-mobile-meta">
                     <small><TranslatedText>{tr(submissionTimeLabel(s.submittedAt, uiLocale))}</TranslatedText></small>

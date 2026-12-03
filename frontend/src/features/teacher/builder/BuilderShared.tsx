@@ -276,8 +276,8 @@ export function ActivityPreview({ draft, examSession, classes, problems, bannerA
           id: item.id, title: problem?.title || item.id, difficulty: problem?.difficulty || tr("Not classified"),
           topic: problem?.topic || tr("Not classified"), points: item.points,
         }; }),
-        totalPoints, score: draft.studentOptions.showScoresAfterSubmit ? 0 : null, rank: null, leaderboardEnabled: draft.studentOptions.leaderboard && draft.studentOptions.showScoresAfterSubmit,
-        showScoresAfterSubmit: draft.studentOptions.showScoresAfterSubmit, maxSubmissions: draft.studentOptions.maxSubmissions,
+        totalPoints, score: null, rank: null, leaderboardEnabled: draft.studentOptions.leaderboard && draft.studentOptions.showScoresAfterSubmit,
+        showScoresAfterSubmit: false, maxSubmissions: draft.studentOptions.maxSubmissions,
         aiAllowed: false, leaderboard: [], submitters: 0,
         examMode: draft.studentOptions.examMode, examViolationLimit: draft.studentOptions.examViolationLimit ?? 2,
       } satisfies ExamSession} />

@@ -21,13 +21,12 @@ export function ExecutionFeedback({ result, error }: { result?: QueryResult | nu
 
 export type DatabaseView = "reference" | "current";
 
-export function WorkspaceDatabasePanel({ database, result, error, currentLoading = false, currentError = "", onResetCurrent, structureVisible = true, questionStartFrom, questionKind, loading = false, onRetry, prepared = false, questionName, referenceSchema, current, view, onViewChange, preferCurrent = false }: {
+export function WorkspaceDatabasePanel({ database, result, error, currentLoading = false, currentError = "", onResetCurrent, structureVisible = true, questionStartFrom, loading = false, onRetry, prepared = false, questionName, referenceSchema, current, view, onViewChange, preferCurrent = false }: {
   loading?: boolean; onRetry?: () => void; prepared?: boolean; questionName?: string;
   /** Đang đọc lại schema của sinh viên / lỗi khi đọc (chỉ dùng cho chế độ "Hiện tại"). */
   currentLoading?: boolean; currentError?: string;
   /** Làm lại từ đầu schema của sinh viên (xóa mọi bảng). Chỉ hiện ở chế độ "Hiện tại". */
   onResetCurrent?: () => Promise<void>;
-  questionKind?: "schema" | "seed";
   database: WorkspaceDatabaseState; result?: QueryResult | null; error?: string;
   structureVisible?: boolean;
   questionStartFrom?: "empty" | "structure" | "provided";
@@ -54,7 +53,6 @@ export function WorkspaceDatabasePanel({ database, result, error, currentLoading
   const dataTables = shown?.tables ?? [];
   const caption = showingCurrent ? (currentError ? "Your current database, as of your last run" : "Your current database")
     : prepared ? "Starting database for this question, including instructor preparation."
-    : questionKind === "schema" ? "Reference structure to create"
     : switchable ? "Reference database structure"
     : questionStartFrom === "empty" ? "Question starts with an empty database" : questionStartFrom === "structure" ? "Question starts with the original structure and no rows" : questionStartFrom === "provided" ? "Question starts with the original structure and data" : "Original database for the current question";
   return <div className="workspace-database-content">
@@ -84,7 +82,7 @@ export function WorkspaceDatabasePanel({ database, result, error, currentLoading
     {showingCurrent && <ExecutionFeedback result={result} error={error} />}
     {(showingCurrent ? current?.stale : database.stale) && <p className="muted tiny"><TranslatedText>{tr("Showing the last successful run. Run your updated script to refresh the database.")}</TranslatedText></p>}
     {(!showingCurrent || structureVisible) && (schemaTables.length ? <DatabaseDiagram tables={schemaTables} allowDownload={false} /> : <p className="muted"><TranslatedText>{tr(loadingCurrent ? "Reading your database…" : showingCurrent ? "Your database has no tables yet." : "No database structure is available.")}</TranslatedText></p>)}
-    {questionKind !== "schema" && !(!showingCurrent && questionStartFrom === "empty") && !(showingCurrent && !dataTables.length) && <section className="workspace-database-data">
+    {!(!showingCurrent && questionStartFrom === "empty") && !(showingCurrent && !dataTables.length) && <section className="workspace-database-data">
       <h3><TranslatedText>{tr("Table data")}</TranslatedText></h3>
       {dataTables.length ? dataTables.map((table, index) => <section className="workspace-database-table" key={`${table.name}-${index}`}>
         <header><strong>{table.name}</strong><small>{table.rows.length} <TranslatedText>{tr("rows")}</TranslatedText></small></header>

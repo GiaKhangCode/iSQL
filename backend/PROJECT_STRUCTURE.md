@@ -75,7 +75,7 @@ Thư mục `app/` là nơi chứa hầu hết toàn bộ mã nguồn nghiệp v�
     * [Student/PersonalDbController.php](./app/Http/Controllers/Student/PersonalDbController.php): Thao tác với database cá nhân để luyện tập.
     * [Student/ActivityAttemptController.php](./app/Http/Controllers/Student/ActivityAttemptController.php): Lượt làm bài của sinh viên (lưu nháp, ghi vi phạm, kết thúc và chấm).
     * [ExamSession/ExamController.php](./app/Http/Controllers/ExamSession/ExamController.php): Sandbox thi SQL Server của ca thi (`/api/exam-sessions/{id}/*`: setup database, chạy DDL, seed DML, chạy query, nộp bài).
-    * [SubmissionController.php](./app/Http/Controllers/SubmissionController.php): Chỉ đọc đầu vào rồi gọi 6 service `Submission*`/`StudentProfile`: tra cứu bài nộp, chi tiết, chấm/công bố điểm, phúc khảo, hồ sơ sinh viên.
+    * [SubmissionController.php](./app/Http/Controllers/SubmissionController.php): Chỉ đọc đầu vào rồi gọi 6 service `Submission*`/`StudentProfile`: tra cứu bài nộp, chi tiết, chấm điểm, phúc khảo, hồ sơ sinh viên.
     * [NotificationController.php](./app/Http/Controllers/NotificationController.php): Xem thông báo và đánh dấu tất cả là đã đọc.
   * **[Middleware/](./app/Http/Middleware)**: "Lớp lọc" trung gian giữa client và controller:
     * [CapabilityMiddleware.php](./app/Http/Middleware/CapabilityMiddleware.php): Alias `capability:<code>[,<code>]`, cho qua khi người dùng có **bất kỳ** mã quyền nào trong danh sách (các mã nằm ở `PermissionCatalog`). Phạm vi dữ liệu (lớp nào, bài của ai) do service quyết định, không phải middleware.
@@ -115,7 +115,7 @@ Thư mục `app/` là nơi chứa hầu hết toàn bộ mã nguồn nghiệp v�
   * **Bài toán & bài tập:** [ProblemService.php](./app/Services/ProblemService.php), `ProblemWorkspaceService` (workspace tự do và chạy/nộp truy vấn), [AssignmentService.php](./app/Services/AssignmentService.php), `DatabaseLibraryService`, `ContentSharingService`, `PreferenceService` (yêu thích).
   * **Kỳ thi & coi thi:** `ExaminationService`, `ExamSessionService`, `ExamAdmissionService`, `ExamLoginService` (đăng nhập tài khoản ca thi, cookie trình duyệt), `ProctorAccessService` (quyền vào ca/phòng), `ProctorRoomService` (trạng thái phòng, mở khóa, thêm sinh viên), `ProctorNoticeService`.
   * **Làm bài & chấm:** `ActivityAttemptService` (nháp, vi phạm, kết thúc lượt), `ActivityAttemptGradingService` (chấm SQL/DDL/DML của lượt làm), `SubmissionQueueService`.
-  * **Bài nộp:** `SubmissionAccessService` (ai xem/chấm), `SubmissionViewService` (dựng JSON, che điểm khi hoạt động ẩn điểm), `SubmissionQueryService`, `SubmissionGradingService` (chấm tay, công bố điểm), `SubmissionAppealService` (phúc khảo), `SubmissionReviewService`, `StudentProfileService`, `RegradeAssignmentService`.
+  * **Bài nộp:** `SubmissionAccessService` (ai xem/chấm), `SubmissionViewService` (dựng JSON, che điểm theo `Grading/ScoreVisibility`), `SubmissionQueryService`, `SubmissionGradingService` (chấm tay; bài thi công bố điểm khi giảng viên lưu điểm và kỳ thi bật công bố), `SubmissionAppealService` (phúc khảo), `SubmissionReviewService`, `StudentProfileService`, `RegradeAssignmentService`.
   * **Báo cáo & phụ trợ:** `StudentDashboardService`, `StatisticsService`, `AdminOverviewService`, `NotificationService`, `ActivityLogService`.
 * **Các Service hạ tầng & chấm thi (Infrastructure & Grading Services):**
   * **[SqlServer/](./app/Services/SqlServer)**:

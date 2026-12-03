@@ -735,9 +735,13 @@ class SubmissionDetailTest extends TestCase
 
     public function test_inspect_reports_a_missing_reference_solution(): void
     {
-        $this->sub->update(['query_text' => "-- solution:__legacy_sql__\nSELECT 1 AS x"]);
+        $this->problem->update(['workspace_parts' => ['DDL']]);
+        ProblemStageExercise::create(['problem_id' => $this->problem->id, 'part' => 'DDL', 'config' => ['questions' => [
+            ['id' => 'd1', 'answer' => ''],
+        ]]]);
+        $this->sub->update(['query_text' => "-- DDL\nCREATE TABLE a(x INT)"]);
 
-        $this->inspect($this->teacher, ['questionId' => '__legacy_sql__'])->assertOk()
+        $this->inspect($this->teacher, ['part' => 'DDL', 'questionId' => 'd1'])->assertOk()
             ->assertJsonPath('status', 'Not available')
             ->assertJsonPath('message', 'No reference solution provided.');
     }

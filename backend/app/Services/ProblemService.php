@@ -312,37 +312,6 @@ class ProblemService
             ? app(ExaminationService::class)->studentSelectionForProblem($user, $activity, $activityProblem)
             : null;
 
-        if (trim($schemaSql) !== '' && (empty($ddlChecks) || (is_array($selection) && in_array('__base_ddl__', $selection['DDL']['questionIds'] ?? [], true)))) {
-            array_unshift($ddlChecks, [
-                'id'          => '__base_ddl__',
-                'description' => 'Create all tables and declare their primary and foreign keys.',
-                'startFrom'   => 'empty',
-                'hasSetup'    => false,
-                'gradingMode' => null,
-            ]);
-        }
-        if (trim($schemaSql) !== '' && trim($seedData) !== '' && (empty($dmlChecks) || (is_array($selection) && in_array('__base_dml__', $selection['DML']['questionIds'] ?? [], true)))) {
-            array_unshift($dmlChecks, [
-                'id'          => '__base_dml__',
-                'description' => 'Insert the original sample data into all tables.',
-                'startFrom'   => 'structure',
-                'hasSetup'    => false,
-                'gradingMode' => null,
-            ]);
-        }
-        if (empty($sqlChecks)) {
-            $legacyQuery = $rawTestCases->first()?->expected_query ?? '';
-            if (trim((string) $legacyQuery) !== '') {
-                $sqlChecks[] = [
-                    'id'              => '__base_sql__',
-                    'description'     => '',
-                    'timeLimitMs'     => 5000,
-                    'hasSetup'        => false,
-                    'expectedSamples' => [],
-                ];
-            }
-        }
-
         if ($activity && $activityProblem && !$isTeacher) {
             if (is_array($selection)) {
                 if (isset($selection['DDL']['questionIds'])) {
@@ -369,6 +338,13 @@ class ProblemService
             if (!in_array('DML', $workspaceParts, true)) $dmlChecks = [];
             if (!in_array('TRIGGER', $workspaceParts, true)) $triggerChecks = [];
             if (!in_array('SQL', $workspaceParts, true)) $sqlChecks = [];
+
+            // Phần không có câu hỏi nào thì sinh viên không thấy (giữ nguyên khi cả bài chưa có câu nào).
+            $checksByPart = ['DDL' => $ddlChecks, 'DML' => $dmlChecks, 'TRIGGER' => $triggerChecks, 'SQL' => $sqlChecks];
+            $partsWithQuestions = array_values(array_filter($workspaceParts, fn ($p) => !empty($checksByPart[strtoupper((string) $p)])));
+            if ($partsWithQuestions !== []) {
+                $workspaceParts = $partsWithQuestions;
+            }
         }
 
         $sqlSolutionsResponse = null;
@@ -396,7 +372,7 @@ class ProblemService
 
         // Question catalog (for Assignment / Exam Builder)
         $questionCatalog = $isTeacher
-            ? $this->buildQuestionCatalog($problem, $workspaceParts, $schemaSql, $seedData, $ddlExercise, $dmlExercise, $triggerExercise, $solutions)
+            ? $this->buildQuestionCatalog($ddlExercise, $dmlExercise, $triggerExercise, $solutions)
             : null;
 
         // Student sanitization
@@ -970,10 +946,6 @@ class ProblemService
     }
 
     private function buildQuestionCatalog(
-        Problem $problem,
-        array $workspaceParts,
-        string $schemaSql,
-        string $seedData,
         ?array $ddlExercise,
         ?array $dmlExercise,
         ?array $triggerExercise,
@@ -985,20 +957,9 @@ class ProblemService
             'SQL'     => [],
             'TRIGGER' => [],
         ];
-        $fallbackDifficulty = $problem->difficulty ?: 'Dễ';
 
         // 1. DDL
         $ddlQuestions = [];
-        if (trim($schemaSql) !== '') {
-            $ddlQuestions[] = [
-                'id'          => '__base_ddl__',
-                'kind'        => 'schema',
-                'description' => 'Create all tables and declare their primary and foreign keys.',
-                'startFrom'   => 'empty',
-                'difficulty'  => 'Dễ',
-                'category'    => 'DDL - Tạo bảng (CREATE TABLE)',
-            ];
-        }
         foreach ($ddlExercise['questions'] ?? [] as $q) {
             if (trim((string) ($q['answer'] ?? '')) === '') {
                 continue;
@@ -1018,16 +979,6 @@ class ProblemService
 
         // 2. DML
         $dmlQuestions = [];
-        if (trim($schemaSql) !== '' && trim($seedData) !== '') {
-            $dmlQuestions[] = [
-                'id'          => '__base_dml__',
-                'kind'        => 'seed',
-                'description' => 'Insert the original sample data into all tables.',
-                'startFrom'   => 'structure',
-                'difficulty'  => 'Dễ',
-                'category'    => 'DML - Thêm dòng dữ liệu (INSERT)',
-            ];
-        }
         foreach ($dmlExercise['questions'] ?? [] as $q) {
             if (trim((string) ($q['answer'] ?? '')) === '') {
                 continue;
@@ -1078,18 +1029,6 @@ class ProblemService
                 'difficulty'  => $rawExpected['_difficulty'] ?? ($sol->difficulty ?? null),
                 'category'    => $rawExpected['_category'] ?? ($sol->category ?? null),
             ];
-        }
-        if (empty($sqlQuestions)) {
-            $legacyQuery = $problem->testCases->first()?->expected_query ?? '';
-            if (trim((string) $legacyQuery) !== '') {
-                $sqlQuestions[] = [
-                    'id'          => '__base_sql__',
-                    'description' => '',
-                    'timeLimitMs' => 5000,
-                    'difficulty'  => $fallbackDifficulty,
-                    'category'    => null,
-                ];
-            }
         }
         $catalog['SQL'] = $sqlQuestions;
 

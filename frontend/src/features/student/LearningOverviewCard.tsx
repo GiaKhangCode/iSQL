@@ -65,7 +65,7 @@ export function LearningOverviewCard({ solved, easy, medium, hard }: { solved: n
                 <b>{title}</b>
                 <small>{where}{valid ? ` · ${date.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" })}` : ""}</small>
               </span>
-              <Status value={item.appealStatus || item.result} />
+              <Status value={item.scoreVisible === false ? "Awaiting grading" : item.appealStatus || item.result} />
             </Link>
           );
         })}

@@ -45,7 +45,6 @@
 .workspace-database-reset-confirm .button { min-height:28px; padding:4px 10px; font-size:11px; }
 .workspace-reading-pane .workspace-database-table { margin-bottom:12px; }
 .workspace-reading-pane .workspace-database-table > header { padding:6px 0; }
-.workspace-reading-pane .stage-target-dataset { margin:14px 0; padding:10px; }
 .workspace-reading-pane .workspace-submission-content > header { margin-bottom:12px; }
 .workspace-reading-pane.problem-pane .workspace-submission-content > header h2 { margin:0; }
 .workspace-reading-pane .workspace-attempt { padding:12px; margin-bottom:12px; }

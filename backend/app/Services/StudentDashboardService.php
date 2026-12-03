@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Services\Grading\ScoreVisibility;
 use App\Models\Problem;
 use App\Models\Submission;
 use App\Models\User;
@@ -40,6 +41,8 @@ class StudentDashboardService
     {
         return Submission::where('user_id', $user->id)
             ->where('result', 'Accepted')
+            // Bài thi chưa được thấy điểm không tính là đã giải (nếu không sẽ lộ đúng/sai).
+            ->whereRaw('NOT ' . ScoreVisibility::hiddenSql())
             ->distinct()
             ->pluck('problem_id');
     }

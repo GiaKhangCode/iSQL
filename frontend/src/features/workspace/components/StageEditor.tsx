@@ -3,7 +3,7 @@ import { TranslatedText } from "@/shared/ui/TranslatedText";
 import { useLanguage } from "@/shared/context/LanguageContext";
 import CodeMirror from "@uiw/react-codemirror";
 import { sqlEditorExtensions } from "@/shared/components/sqlEditorExtensions";
-import { DataGrid, Dialog } from "@/shared/ui/ui";
+import { Dialog } from "@/shared/ui/ui";
 import { ProblemQuestionContent, type ProblemQuestion } from "@/shared/components/ProblemQuestionContent";
 import { workspaceReference } from "@/shared/lib/workspace/workspaceReference";
 import { Play, RotateCcw } from "lucide-react";
@@ -52,9 +52,7 @@ export function StageEditor({ problem, value, onChange, onRun, onReset, busy, re
   const { problemWidth, secondBoundary, editorHeight } = preferences.sizes[layout];
   const startFrom = questionStartFrom ?? (part === "DDL" ? "empty" : "structure");
   const currentQuestions = questions ?? (questionId ? [{ id: questionId, description: questionDescription, startFrom }] : []);
-  const questionKind = (currentQuestions.find(question => question.id === questionId) as ProblemQuestion | undefined)?.kind;
   const questionLabel = questionId ? tr("Question {value0} {value1}",{value0:Math.max(0,currentQuestions.findIndex(question => question.id === questionId)) + 1,value1:WORKSPACE_PART_LABELS[part]}) : part;
-  const targetTables = useMemo(() => part === "DML" && (!questionId || questionKind === "seed") ? workspaceReference(problem).tables : [], [problem, part, questionId, questionKind]);
   const [params] = useSearchParams();
   const {session} = useAuth();
   const source = params.get("source") === "ExamSession" ? "ExamSession" : params.get("source") === "Assignments" ? "Assignments" : "Practice";
@@ -92,13 +90,8 @@ export function StageEditor({ problem, value, onChange, onRun, onReset, busy, re
       <WorkspacePaneTitle />
       <WorkspacePaneTabs value={problemTab} onChange={setProblemTab} prefix={`stage-${part}`} />
       <WorkspacePanePanel value={problemTab} prefix={`stage-${part}`}>
-        {problemTab === "Submission" ? <WorkspaceSubmissionPanel currentScript={value} onRunCurrent={()=>onRun()} questionGroups={questionGroups || {[part]:currentQuestions}} selectedQuestionIds={selectedQuestionIds} onSubmitQuestion={onSubmitQuestion} mode="submit" part={part} questionId={questionId} attempts={submissionAttempts} busy={busy || submissionBusy} notice={submissionNotice} submissionsUsed={submissionsUsed} maxSubmissions={maxSubmissions} /> : problemTab === "Database" ? <WorkspaceDatabasePanel database={prepared.data || database} result={result} loading={prepared.loading} error={prepared.error} onRetry={prepared.retry} prepared={hasSetup} questionName={questionLabel} structureVisible={problem.databaseStructureVisible} questionStartFrom={questionId ? startFrom : undefined} questionKind={questionKind} referenceSchema={referenceSchema} {...(part === "DDL" ? { current: currentDatabase, currentLoading, currentError, onResetCurrent: async () => { await studentApi.resetStudentDatabase(problem.id, { source, context }); resetCurrent(); }, view: databaseView, onViewChange: setDatabaseView, preferCurrent: true } : {})} /> : <>
+        {problemTab === "Submission" ? <WorkspaceSubmissionPanel currentScript={value} onRunCurrent={()=>onRun()} questionGroups={questionGroups || {[part]:currentQuestions}} selectedQuestionIds={selectedQuestionIds} onSubmitQuestion={onSubmitQuestion} mode="submit" part={part} questionId={questionId} attempts={submissionAttempts} busy={busy || submissionBusy} notice={submissionNotice} submissionsUsed={submissionsUsed} maxSubmissions={maxSubmissions} /> : problemTab === "Database" ? <WorkspaceDatabasePanel database={prepared.data || database} result={result} loading={prepared.loading} error={prepared.error} onRetry={prepared.retry} prepared={hasSetup} questionName={questionLabel} structureVisible={problem.databaseStructureVisible} questionStartFrom={questionId ? startFrom : undefined} referenceSchema={referenceSchema} {...(part === "DDL" ? { current: currentDatabase, currentLoading, currentError, onResetCurrent: async () => { await studentApi.resetStudentDatabase(problem.id, { source, context }); resetCurrent(); }, view: databaseView, onViewChange: setDatabaseView, preferCurrent: true } : {})} /> : <>
           <ProblemQuestionContent problem={problem} part={part} questions={currentQuestions} selectedId={questionId} showNavigation={false} onQuestionChange={onQuestionChange} disabled={busy || submissionBusy} />
-          {targetTables.length > 0 && <details className="stage-target-dataset" open>
-            <summary><TranslatedText>{tr("Target dataset")}</TranslatedText></summary>
-            <p className="muted"><TranslatedText>{tr("Recreate these rows with INSERT statements.")}</TranslatedText></p>
-            {targetTables.map((table, index) => <section className="workspace-database-table" key={`${table.name}-${index}`}><header><strong>{table.name}</strong></header><DataGrid table={table} /></section>)}
-          </details>}
         </>}
       </WorkspacePanePanel>
     </aside>

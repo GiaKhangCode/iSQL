@@ -1188,6 +1188,7 @@ class ActivityAttemptTest extends TestCase
             'insert_script' => '',
             'is_expected'   => true,
         ]);
+        $this->stageQuestion($problem, 'DDL', 'CREATE TABLE aa_t (id INT PRIMARY KEY, name NVARCHAR(50));', 'empty');
         $this->addMember($activity, $problem, 0, 10, ['DDL']);
         Sanctum::actingAs($student);
         $this->postJson($this->url($activity, '/start'), [])->assertOk();
@@ -1201,7 +1202,7 @@ class ActivityAttemptTest extends TestCase
 
         $section = Submission::find($row['submissionId'])->workspaceResult->sections[0];
         $this->assertSame('DDL', $section['part']);
-        $this->assertSame('__base_ddl__', $section['questions'][0]['id']);
+        $this->assertSame('q1', $section['questions'][0]['id']);
         $this->assertSame('Accepted', $section['questions'][0]['status']);
         $this->assertEquals(10, $row['score']);
     }
@@ -1219,6 +1220,7 @@ class ActivityAttemptTest extends TestCase
             'insert_script' => '',
             'is_expected'   => true,
         ]);
+        $this->stageQuestion($problem, 'DDL', 'CREATE TABLE aa_t (id INT PRIMARY KEY, name NVARCHAR(50));', 'empty');
         $this->addMember($activity, $problem, 0, 10, ['DDL']);
         Sanctum::actingAs($student);
         $this->postJson($this->url($activity, '/start'), [])->assertOk();
@@ -1302,9 +1304,17 @@ class ActivityAttemptTest extends TestCase
             'insert_script' => "INSERT INTO aa_d (id, name) VALUES (1, N'a');",
             'is_expected'   => true,
         ]);
+        $this->stageQuestion($problem, 'DML', "INSERT INTO aa_d (id, name) VALUES (1, N'a');", 'structure');
         $this->addMember($activity, $problem, 0, 10, ['DML']);
 
         return $problem;
+    }
+
+    private function stageQuestion(Problem $problem, string $part, string $answer, string $startFrom): void
+    {
+        \App\Models\ProblemStageExercise::create(['problem_id' => $problem->id, 'part' => $part, 'config' => ['questions' => [
+            ['id' => 'q1', 'answer' => $answer, 'startFrom' => $startFrom],
+        ]]]);
     }
 
     public function test_dml_part_accepts_the_same_data_changes_as_the_reference(): void
@@ -1322,7 +1332,7 @@ class ActivityAttemptTest extends TestCase
 
         $section = Submission::find($row['submissionId'])->workspaceResult->sections[0];
         $this->assertSame('DML', $section['part']);
-        $this->assertSame('__base_dml__', $section['questions'][0]['id']);
+        $this->assertSame('q1', $section['questions'][0]['id']);
         $this->assertSame('Accepted', $section['questions'][0]['status']);
         $this->assertEquals(10, $row['score']);
     }

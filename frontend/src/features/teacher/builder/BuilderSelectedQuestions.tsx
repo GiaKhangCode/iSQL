@@ -11,7 +11,6 @@ import {catalogOf, type BuilderProblemDetail, type QuestionSelection} from "@/fe
 export function selectedQuestions(detail: BuilderProblemDetail | null, parts: WorkspacePart[], selection?: QuestionSelection) {
   const catalog = catalogOf(detail);
   return Object.fromEntries(WORKSPACE_PARTS.map(part => {
-    const custom = catalog[part].filter(question => !question.kind);
     const rawVal = selection?.[part];
     let ids: string[];
     if (Array.isArray(rawVal)) {
@@ -21,7 +20,7 @@ export function selectedQuestions(detail: BuilderProblemDetail | null, parts: Wo
     } else if (rawVal && typeof rawVal === "object" && Array.isArray((rawVal as any).ids)) {
       ids = (rawVal as any).ids;
     } else {
-      ids = (custom.length ? custom : catalog[part]).map(question => question.id);
+      ids = catalog[part].map(question => question.id);
     }
     return [part, parts.includes(part) ? catalog[part].filter(question => Array.isArray(ids) && ids.includes(question.id)) : []];
   })) as ReturnType<typeof catalogOf>;
@@ -52,7 +51,7 @@ export function BuilderSelectedQuestions({detail, parts, selection, total, error
         {count ? <div role="tabpanel" className="builder-selected-list">
           {selected[part].map((question, index) => <article key={question.id}>
             <header aria-label={t("Question {value0}", {value0: index + 1})}><span>{String(index + 1).padStart(2, "0")}</span></header>
-            <ProblemMarkdown>{t(question.description || (question.kind === "schema" ? "Create tables and keys" : question.kind === "seed" ? "Import original data" : "Question"))}</ProblemMarkdown>
+            <ProblemMarkdown>{t(question.description || "Question")}</ProblemMarkdown>
           </article>)}
         </div> : <p className="muted"><TranslatedText>{t("No questions selected.")}</TranslatedText></p>}
       </>}

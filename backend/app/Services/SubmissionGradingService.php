@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Services\Grading\ScoreVisibility;
 use App\Models\ActivityLog;
 use App\Models\Assignment;
 use App\Models\AssignmentProblem;
@@ -18,7 +19,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 /**
- * Giảng viên chấm bài (điểm, nhận xét, điểm từng câu), xử lý đơn phúc khảo / đợt chấm lại, và công bố điểm.
+ * Giảng viên chấm bài (điểm, nhận xét, điểm từng câu), xử lý đơn phúc khảo / đợt chấm lại.
  */
 class SubmissionGradingService
 {
@@ -137,7 +138,6 @@ class SubmissionGradingService
 
         $isRegradeAction = $regrade && $regrade->assigned_instructor_id === $user->id;
         $prob = Problem::find($sub->problem_id);
-        $scoresVisible = !$activity || (bool) $activity->show_scores_after_submit;
 
         DB::transaction(function () use (
             $sub,
@@ -150,7 +150,7 @@ class SubmissionGradingService
             $user,
             $isRegradeAction,
             $prob,
-            $scoresVisible
+            $activity
         ) {
             $previousScore = $sub->evaluated_score !== null ? (float) $sub->evaluated_score : null;
             $previousFeedback = $sub->feedback;
@@ -215,16 +215,17 @@ class SubmissionGradingService
                 $regrade->save();
             }
 
-            $notifTitle = ($isRegradeAction ? 'Kết quả phúc khảo: ' : 'Bài nộp đã được chấm: ') . ($prob ? $prob->title : 'SQL Problem');
-            $this->notificationService->create(
-                $sub->user_id,
-                $notifTitle,
-                $scoresVisible
-                    ? ('Điểm số: ' . ($sub->evaluated_score ?? $sub->score) . " / {$maxScore}." . ($feedback ? " Phản hồi: {$feedback}" : ''))
-                    : 'Bài nộp đã được chấm. Giáo viên đang ẩn điểm của hoạt động này.',
-                'Review',
-                "/submissions?submission={$sub->id}",
-            );
+            // Bài thi chưa công bố điểm (kỳ thi tắt công bố, hoặc mới lưu nhận xét) thì không báo gì cho sinh viên.
+            if (ScoreVisibility::visible($activity, $sub)) {
+                $notifTitle = ($isRegradeAction ? 'Kết quả phúc khảo: ' : 'Bài nộp đã được chấm: ') . ($prob ? $prob->title : 'SQL Problem');
+                $this->notificationService->create(
+                    $sub->user_id,
+                    $notifTitle,
+                    'Điểm số: ' . ($sub->evaluated_score ?? $sub->score) . " / {$maxScore}." . ($feedback ? " Phản hồi: {$feedback}" : ''),
+                    'Review',
+                    "/submissions?submission={$sub->id}",
+                );
+            }
 
             if ($regrade && $regrade->assigned_by_id && $regrade->assigned_by_id !== $user->id) {
                 $assigner = User::find($regrade->assigned_by_id);

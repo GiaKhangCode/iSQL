@@ -13,6 +13,17 @@ import { SqlErrorMessage } from "@/shared/components/SqlErrorMessage";
 import { formatPoints } from "@/shared/lib/sql/formatPoints";
 import "@/shared/components/SubmissionQuestions.css";
 
+type SectionQuestion = NonNullable<NonNullable<Submission["sections"]>[number]["questions"]>[number];
+
+/** Điểm và nhận xét giảng viên chấm cho một câu; không có gì khi câu chưa được chấm tay. */
+export function ManualQuestionGrade({ result }: { result?: SectionQuestion }) {
+  if (result?.manualScore == null) return null;
+  return <div className="submission-question-grade">
+    <strong>Điểm giảng viên chấm: {formatPoints(result.manualScore)}{result.manualMaxScore != null ? ` / ${formatPoints(result.manualMaxScore)}` : ""}</strong>
+    <p>{result.manualFeedback || "Không có nhận xét cho câu này."}</p>
+  </div>;
+}
+
 /** Read this attempt's immutable snapshot; never combine it with live drafts. */
 export function submissionQuestionGroups(submission: Submission) {
   const script = submission.query || "";
@@ -89,21 +100,18 @@ export function SubmissionQuestions({ submission }: { submission: Submission }) 
       <label><span><TranslatedText>{tr("Question")}</TranslatedText></span><Select aria-label={tr("Question")} value={questionIndex} onChange={event => {setQuestionIndex(Number(event.target.value));setCopied(false);}}>
         {group.questions.map((question, index) => <option key={question.id} value={index}>{label(index)}</option>)}
       </Select><ChevronDown size={16} aria-hidden="true"/></label>
-      {visible && question.result && <Status value={question.result.status}/>}
+      {visible && question.result?.status && <Status value={question.result.status}/>}
     </div>
     {question.result?.description && <p className="submission-question-prompt">{question.result.description}</p>}
     <div className="submission-question-code-heading"><strong><TranslatedText>{tr("Submitted SQL")}</TranslatedText></strong><button type="button" className="text-button" disabled={!question.script} onClick={async () => {
       try {await navigator.clipboard.writeText(question.script);setCopied(true);} catch {setCopied(false);}
     }}>{copied?<Check size={14}/>:<Copy size={14}/>} <TranslatedText>{tr(copied?"Copied":"Copy")}</TranslatedText></button></div>
     {question.script.trim() ? <div className="workspace-submission-code"><CodeMirror value={question.script} extensions={sqlEditorExtensions} readOnly editable={false} minHeight="140px" maxHeight="420px" aria-label={`${tr("Submitted SQL")} · ${label(questionIndex)}`} basicSetup={{lineNumbers:true,foldGutter:false,highlightActiveLine:false,highlightActiveLineGutter:false}}/></div> : <p className="submission-question-empty"><TranslatedText>{tr("No answer was submitted for this question.")}</TranslatedText></p>}
-    {visible && question.result && <div className="submission-question-verdict">
+    {visible && question.result?.ratio != null && <div className="submission-question-verdict">
       <strong><TranslatedText>{tr("Result")}</TranslatedText> <span>{Math.round(question.result.ratio * 100)}%</span></strong>
       {question.result.datasets?.map(dataset => <div key={dataset.dataset}><small><TranslatedText>{tr("Dataset")}</TranslatedText> {dataset.dataset}</small>{dataset.runtimeError?<SqlErrorMessage message={dataset.message}/>:<p><TranslatedText>{tr(dataset.message)}</TranslatedText></p>}</div>)}
     </div>}
-    {visible && question.result?.manualScore != null && <div className="submission-question-grade">
-      <strong>Điểm giảng viên chấm: {formatPoints(question.result.manualScore)}{question.result.manualMaxScore != null ? ` / ${formatPoints(question.result.manualMaxScore)}` : ""}</strong>
-      <p>{question.result.manualFeedback || "Không có nhận xét cho câu này."}</p>
-    </div>}
+    {visible && <ManualQuestionGrade result={question.result}/>}
     {visible && comparisons.map((comparison,index) => comparison.actualTable && <details className="submission-question-output" key={index}><summary><TranslatedText>{tr("Dataset")}</TranslatedText> {comparison.dataset} · <TranslatedText>{tr("Your result")}</TranslatedText></summary><DataGrid table={comparison.actualTable}/></details>)}
   </section>;
 }

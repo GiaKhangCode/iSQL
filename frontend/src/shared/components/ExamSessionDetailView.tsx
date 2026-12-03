@@ -80,7 +80,7 @@ export function ExamSessionDetailView({ examSession, phase, now, preview = false
     ] : []),
     ...(isExam ? [tr("You can submit a single question to check whether it is correct, as many times as you like. This does not submit the exam, and the best result of each question counts.")] : []),
     tr("“Submit & Exit” submits the whole exam. You cannot change your answers afterwards."),
-    examSession.showScoresAfterSubmit !== false ? tr("Your score is shown after you submit.") : tr("Your instructor hides scores for this exam."),
+    examSession.showScoresAfterSubmit !== false ? tr("Your score is shown after you submit.") : tr("Your score is awaiting grading."),
   ];
 
   if (!preview && examSession.admissionRequired && !examSession.admissionUnlocked) return AdmissionForm ? <AdmissionForm examSession={examSession} closed={phase==="Closed"} onUnlocked={onUnlocked}/> : null;
@@ -92,7 +92,7 @@ export function ExamSessionDetailView({ examSession, phase, now, preview = false
         <div className="exam-session-banner-summary exam-session-header-timing">
           {phase === "Upcoming" && <p className="tiny"><TranslatedText>{tr("Starts in")}</TranslatedText> <TranslatedText>{Number.isFinite(starts) ? timeRemaining(starts - now) : tr("Not scheduled")}</TranslatedText></p>}
           {phase === "Live" && <p className="tiny"><TranslatedText>{tr("Ends in")}</TranslatedText> <TranslatedText>{Number.isFinite(ends) ? timeRemaining(ends - now) : tr("Not scheduled")}</TranslatedText></p>}
-          {phase === "Closed" && <p className="tiny"><TranslatedText>{tr("Final score ·")}</TranslatedText> <TranslatedText>{examSession.score == null ? tr("Score hidden by instructor") : `${formatPoints(examSession.score)}/${formatPoints(examSession.totalPoints)}`}</TranslatedText>{!isExamination && examSession.rank ? <TranslatedText>{tr("· Rank {value0}", { value0: examSession.rank })}</TranslatedText> : null}</p>}
+          {phase === "Closed" && <p className="tiny"><TranslatedText>{tr("Final score ·")}</TranslatedText> <TranslatedText>{examSession.score == null ? tr("Awaiting grading") : `${formatPoints(examSession.score)}/${formatPoints(examSession.totalPoints)}`}</TranslatedText>{!isExamination && examSession.rank ? <TranslatedText>{tr("· Rank {value0}", { value0: examSession.rank })}</TranslatedText> : null}</p>}
         </div>
       </div>
       {preview && bannerActions}
@@ -166,7 +166,7 @@ export function ExamSessionDetailView({ examSession, phase, now, preview = false
           <div><dt><TranslatedText>{tr("Total points")}</TranslatedText></dt><dd>{formatPoints(examSession.totalPoints || 10)}</dd></div>
           {examSession.room && <div><dt><TranslatedText>{tr("Exam room")}</TranslatedText></dt><dd>{examSession.room}</dd></div>}
           {Boolean(examSession.proctors?.length) && <div><dt><TranslatedText>{tr("Proctor")}</TranslatedText></dt><dd>{examSession.proctors!.join(", ")}</dd></div>}
-          {isExamination && (finished || phase === "Closed") && <div><dt><TranslatedText>{tr("Your score")}</TranslatedText></dt><dd><TranslatedText>{examSession.score == null ? tr("Score hidden by instructor") : `${formatPoints(examSession.score)}/${formatPoints(examSession.totalPoints)}`}</TranslatedText></dd></div>}
+          {isExamination && (finished || phase === "Closed") && <div><dt><TranslatedText>{tr("Your score")}</TranslatedText></dt><dd><TranslatedText>{examSession.score == null ? tr("Awaiting grading") : `${formatPoints(examSession.score)}/${formatPoints(examSession.totalPoints)}`}</TranslatedText></dd></div>}
         </dl>
         <ul className="exam-session-briefing-notes">{notes.map((note) => <li key={note}>{note}</li>)}</ul>
         {overview && <section className="exam-session-briefing-overview" aria-label={tr("Exam notes")}>
@@ -178,7 +178,7 @@ export function ExamSessionDetailView({ examSession, phase, now, preview = false
     {!isExamination && <aside className="exam-session-detail-sidebar">
         <section className="exam-session-participation"><h2><TranslatedText>{tr("Participation")}</TranslatedText></h2><dl>
           <div><dt><TranslatedText>{tr("Participants")}</TranslatedText></dt><dd>{examSession.submitters ?? 0}</dd></div>
-          {phase === "Live" && <div><dt><TranslatedText>{tr("Your score")}</TranslatedText></dt><dd><TranslatedText>{examSession.score == null ? tr("Score hidden by instructor") : `${formatPoints(examSession.score)}/${formatPoints(examSession.totalPoints)}`}</TranslatedText></dd></div>}
+          {phase === "Live" && <div><dt><TranslatedText>{tr("Your score")}</TranslatedText></dt><dd><TranslatedText>{examSession.score == null ? tr("Awaiting grading") : `${formatPoints(examSession.score)}/${formatPoints(examSession.totalPoints)}`}</TranslatedText></dd></div>}
           {examSession.leaderboardEnabled && phase === "Live" && examSession.rank && <div><dt><TranslatedText>{tr("Your rank")}</TranslatedText></dt><dd>#{examSession.rank}</dd></div>}
         </dl>
           {examSession.leaderboardEnabled && phase !== "Upcoming" && <div className="exam-session-leaderboard"><h3><TranslatedText>{tr("Leaderboard")}</TranslatedText></h3>

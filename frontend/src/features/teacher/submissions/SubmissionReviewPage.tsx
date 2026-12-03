@@ -256,7 +256,9 @@ export function ManualReviewPage() {
 
   if (error || !submission) return <section className="teacher-page"><Link to={returnToState || listPath}><TranslatedText>{tr("Back to results")}</TranslatedText></Link><ErrorState title={tr("Error loading submission.")} message={error} /></section>;
 
-  const sections: ReviewSection[] = submission.reviewSections?.length ? submission.reviewSections : [{part:"SQL",questions:[{id:"legacy",description:"",studentSql:submission.query,referenceSql:submission.referenceSolution || "",setupDdl:"",setupDml:""}]}];
+  const sections: ReviewSection[] = submission.reviewSections || [];
+
+  if (!sections.length) return <section className="teacher-page"><Link to={back}><TranslatedText>{tr("Back to results")}</TranslatedText></Link><ErrorState title={tr("This submission has no questions to grade.")} message="" /></section>;
 
   const section = sections.find(item => item.part === part) || sections[0];
 

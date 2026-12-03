@@ -41,19 +41,13 @@ export type QuestionSelection = Partial<Record<WorkspacePart, string[]>> & {
   _sharedRules?: Partial<Record<WorkspacePart, SharedQuestionRule[]>>;
   _sharedQuestions?: Partial<Record<WorkspacePart, string[]>>;
 };
-export type QuestionOption = { id: string; description?: string; kind?: "schema" | "seed"; timeLimitMs?: number; difficulty?: string; category?: string };
+export type QuestionOption = { id: string; description?: string; timeLimitMs?: number; difficulty?: string; category?: string };
 export function catalogOf(detail: BuilderProblemDetail | null): Record<WorkspacePart, QuestionOption[]> {
   const enrich = (list: QuestionOption[], part: WorkspacePart): QuestionOption[] => {
     return list.map(q => {
       let diff = q.difficulty?.trim() || "Dễ";
       let cat = q.category?.trim() || "";
-      if (q.kind === "schema") {
-        diff = q.difficulty?.trim() || "Dễ";
-        cat = q.category?.trim() || "DDL - Tạo bảng (CREATE TABLE)";
-      } else if (q.kind === "seed") {
-        diff = q.difficulty?.trim() || "Dễ";
-        cat = q.category?.trim() || "DML - Thêm dòng dữ liệu (INSERT)";
-      } else if (!cat) {
+      if (!cat) {
         if (part === "DDL") {
           const lower = (q.description || "").toLowerCase();
           if (lower.includes("drop") || lower.includes("truncate")) {
@@ -96,14 +90,12 @@ export function catalogOf(detail: BuilderProblemDetail | null): Record<Workspace
     SQL: enrich(detail.questionCatalog.SQL || [], "SQL"),
     TRIGGER: enrich(detail.questionCatalog.TRIGGER || [], "TRIGGER")
   };
-  const schema = detail?.schema?.trim();
-  const seed = detail?.testCases?.some(dataset => dataset.seedData.trim()) || detail?.seedData?.trim();
   const queries = (detail?.sqlSolutions || []).filter(solution => solution.query.trim());
   return {
-    DDL: enrich([...(schema ? [{ id: "__base_ddl__", kind: "schema" as const, description: "Create all tables and declare their primary and foreign keys.", difficulty: "Dễ", category: "DDL - Tạo bảng (CREATE TABLE)" }] : []), ...(detail?.ddlExercise?.questions || []).filter(question => question.answer.trim())], "DDL"),
-    DML: enrich([...(schema && seed ? [{ id: "__base_dml__", kind: "seed" as const, description: "Insert the original sample data into all tables.", difficulty: "Dễ", category: "DML - Thêm dòng dữ liệu (INSERT)" }] : []), ...(detail?.dmlExercise?.questions || []).filter(question => question.answer.trim())], "DML"),
+    DDL: enrich((detail?.ddlExercise?.questions || []).filter(question => question.answer.trim()), "DDL"),
+    DML: enrich((detail?.dmlExercise?.questions || []).filter(question => question.answer.trim()), "DML"),
     TRIGGER: enrich((detail?.triggerExercise?.questions || []).filter(question => question.answer.trim()), "TRIGGER"),
-    SQL: enrich(queries.length ? queries : (detail?.referenceSolution?.trim() ? [{ id: "__base_sql__" }] : []), "SQL"),
+    SQL: enrich(queries, "SQL"),
   };
 }
 
@@ -133,18 +125,13 @@ export function BuilderProblemSettings({ problemId, title, parts, closing, onClo
   }, [problemId, attempt]);
   const catalog = useMemo(() => catalogOf(detail), [detail]);
   const datasets = detail?.testCases?.length ? detail.testCases : detail?.seedData ? [{ seedData: detail.seedData, isHidden: false }] : [];
-  const selectedIds = (part: WorkspacePart) => questionSelection?.[part] ?? (() => {
-    const custom = catalog[part].filter(question => !question.kind);
-    return (custom.length ? custom : catalog[part]).map(question => question.id);
-  })();
+  const selectedIds = (part: WorkspacePart) => questionSelection?.[part] ?? catalog[part].map(question => question.id);
   useEffect(() => {
     if (detail && onAdd && onQuestionSelectionChange && !Object.keys(questionSelection || {}).length) {
       onQuestionSelectionChange?.(Object.fromEntries(WORKSPACE_PARTS.map(part => [part, catalog[part].map(question => question.id)])));
       onPartsChange(parts.filter(part => catalog[part].length > 0));
     }
   }, [detail, catalog, onAdd, questionSelection, onQuestionSelectionChange, onPartsChange, parts]);
-  const importHasNoSample = parts.includes("DML") && questionSelection?.DML?.includes("__base_dml__")
-    && !datasets.some((dataset, index) => (datasetVisibility[String(index + 1)] ?? !dataset.isHidden) && dataset.seedData.trim());
   function chooseQuestion(part: WorkspacePart, id: string, checked: boolean) {
     const selected = new Set(parts.includes(part) ? selectedIds(part) : []);
     if (checked) selected.add(id); else selected.delete(id);
@@ -158,7 +145,6 @@ export function BuilderProblemSettings({ problemId, title, parts, closing, onClo
     <div className="builder-problem-settings-scroll">
       <h3 className="builder-problem-settings-name">{title}</h3>
       <p className="muted"><TranslatedText>{tr("Choose the questions students will solve in this activity.")}</TranslatedText></p>
-      {importHasNoSample && <p className="teacher-state-failed" role="alert"><TranslatedText>{tr("Keep at least one dataset visible for the data import question.")}</TranslatedText></p>}
       {!parts.length && <p className="teacher-state-failed" role="alert"><TranslatedText>{tr("Select at least one section.")}</TranslatedText></p>}
       {error && <div role="alert"><p>{error}</p><button type="button" className="button" onClick={() => setAttempt(value => value + 1)}><TranslatedText>{tr("Retry")}</TranslatedText></button></div>}
       {!detail && !error && <Loading variant="inline" rows={6} label={tr("Loading problem details…")} />}
@@ -187,8 +173,7 @@ export function BuilderProblemSettings({ problemId, title, parts, closing, onClo
                   {choices.map((question, index) => <label className="builder-settings-question" key={question.id}>
                     <input type="checkbox" aria-label={tr("Select question {value0}", { value0: questionLabel(index, question.description, tr("Question")) })}
                       checked={parts.includes(part) && selectedIds(part).includes(question.id)} onChange={event => chooseQuestion(part, question.id, event.target.checked)} />
-                    <span><span className="builder-settings-question-title">{question.kind ? `${index + 1}. ` : ""}<TranslatedText>{question.kind === "schema" ? tr("Create tables and keys") : question.kind === "seed" ? tr("Import original data") : tr("Question {value0}", { value0: index + 1 })}</TranslatedText>
-                      {question.kind && <small><TranslatedText>{tr("From original database")}</TranslatedText></small>}</span>
+                    <span><span className="builder-settings-question-title"><TranslatedText>{tr("Question {value0}", { value0: index + 1 })}</TranslatedText></span>
                       {question.description && <ProblemMarkdown>{tr(question.description)}</ProblemMarkdown>}
                     </span>
                   </label>)}
@@ -200,6 +185,6 @@ export function BuilderProblemSettings({ problemId, title, parts, closing, onClo
         </section>;
       })}
     </div>
-    <footer className="builder-problem-settings-footer">{onAdd ? <button type="button" className="button primary" disabled={!detail || !parts.length || importHasNoSample} onClick={onAdd}><TranslatedText>{tr("Add problem")}</TranslatedText></button> : <button type="button" className="button primary" disabled={importHasNoSample} onClick={onClose}><TranslatedText>{tr("Done")}</TranslatedText></button>}</footer>
+    <footer className="builder-problem-settings-footer">{onAdd ? <button type="button" className="button primary" disabled={!detail || !parts.length} onClick={onAdd}><TranslatedText>{tr("Add problem")}</TranslatedText></button> : <button type="button" className="button primary" onClick={onClose}><TranslatedText>{tr("Done")}</TranslatedText></button>}</footer>
   </aside>;
 }

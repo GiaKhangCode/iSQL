@@ -183,22 +183,35 @@ class SubmissionReviewService
             }
         }
 
+        // Bài đã chấm toàn bài: danh sách câu lấy theo kết quả đã lưu, đúng những câu sinh viên bị chấm.
+        $gradedParts = array_filter($savedByPart, fn ($sec) => !empty($sec['questions']));
+        $partsUpper = array_map('strtoupper', $parts);
+
         $output = [];
         foreach (['DDL', 'DML', 'SQL', 'TRIGGER'] as $part) {
             $saved = $savedByPart[$part] ?? null;
-            if (!array_key_exists($part, $scripts) && !$saved && !in_array($part, array_map('strtoupper', $parts), true)) {
-                continue;
-            }
-            if (!array_key_exists($part, $scripts) && !$saved) {
-                continue;
+            if ($gradedParts !== []) {
+                if (!isset($gradedParts[$part])) {
+                    continue;
+                }
+                $authored = collect($this->loadPartQuestions($problem, $part, null))->keyBy('id');
+                $questions = array_values(array_map(
+                    fn ($sq) => $authored->get((string) ($sq['id'] ?? ''))
+                        ?? ['id' => (string) ($sq['id'] ?? ''), 'description' => (string) ($sq['description'] ?? ''), 'answer' => ''],
+                    $gradedParts[$part]['questions']
+                ));
+            } else {
+                if (!$saved && (!array_key_exists($part, $scripts) || !in_array($part, $partsUpper, true))) {
+                    continue;
+                }
+                $questions = $this->loadPartQuestions($problem, $part, $selection);
             }
 
-            $questions = $this->loadPartQuestions($problem, $part, $selection);
             $qIds = array_map(fn ($q) => (string) $q['id'], $questions);
             $answers = $this->workspaceService->extractQuestionScripts((string) ($scripts[$part] ?? ''), $qIds);
 
             $known = array_flip($qIds);
-            foreach ($answers as $aid => $aSql) {
+            foreach ($gradedParts === [] ? $answers : [] as $aid => $aSql) {
                 if (!isset($known[$aid]) && trim((string) $aSql) !== '') {
                     $questions[] = [
                         'id'          => $aid,
@@ -206,6 +219,10 @@ class SubmissionReviewService
                         'answer'      => '',
                     ];
                 }
+            }
+
+            if ($questions === []) {
+                continue;
             }
 
             $savedQById = [];
@@ -308,17 +325,7 @@ class SubmissionReviewService
                     ),
                 ];
             }
-            if (!empty($list)) {
-                return $list;
-            }
-            $tc = $problem->testCases->sortBy('order_index')->first();
-            return [[
-                'id'          => '__legacy_sql__',
-                'description' => (string) ($problem->description ?? ''),
-                'answer'      => (string) ($tc?->expected_query ?? ''),
-                'timeLimitMs' => 5000,
-                'setupSql'    => '',
-            ]];
+            return $list;
         }
 
         $ex = $problem->stageExercises->firstWhere('part', $part);
@@ -344,19 +351,7 @@ class SubmissionReviewService
             ];
         }
 
-        if (!empty($list)) {
-            return $list;
-        }
-
-        $tc = $problem->testCases->loadMissing('scripts')->sortBy('order_index')->first();
-        $script = $tc?->scripts->first();
-        return [[
-            'id'          => '__legacy_' . strtolower($part) . '__',
-            'description' => '',
-            'answer'      => $part === 'DDL' ? (string) ($script?->create_script ?? '') : ($part === 'DML' ? (string) ($script?->insert_script ?? '') : ''),
-            'startFrom'   => $part === 'DDL' ? 'empty' : 'structure',
-            'timeLimitMs' => 5000,
-        ]];
+        return $list;
     }
 
     /**
