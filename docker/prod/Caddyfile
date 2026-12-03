@@ -29,6 +29,14 @@
 		php_fastcgi php:9000
 	}
 
+	# Trang chủ có sẵn nội dung giới thiệu cho máy tìm kiếm (tạo lúc build, xem frontend/vite.config.ts).
+	handle / {
+		root * /srv
+		header Cache-Control "no-cache"
+		rewrite * /home.html
+		file_server
+	}
+
 	handle {
 		root * /srv
 		# Tên file trong assets/ đổi theo nội dung; index.html thì luôn phải hỏi lại.
@@ -36,6 +44,10 @@
 		header @assets Cache-Control "public, max-age=31536000, immutable"
 		@pages not path /assets/*
 		header @pages Cache-Control "no-cache"
+		# Chỉ trang chủ được lên kết quả tìm kiếm. Các trang khác (và đường dẫn sai) đều trả về cùng một vỏ
+		# ứng dụng rỗng, để Google lập chỉ mục sẽ thành hàng loạt trang trùng nhau.
+		@noindex not path /assets/* /robots.txt /sitemap.xml
+		header @noindex X-Robots-Tag "noindex"
 		try_files {path} /index.html
 		file_server
 	}

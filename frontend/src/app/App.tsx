@@ -1,5 +1,4 @@
 import {ProfilePage} from "@/features/student/ProfilePage";
-import {ExamLoginPage} from "@/features/office/ExamSessionApp";
 import {apiFetch, ApiError} from "@/shared/api/apiClient";
 import {ProctorPage, ProctorRoomsView} from "@/features/office/ProctorPage";
 import {AdminAccessPage} from "@/features/admin/AccessPages";
@@ -11,7 +10,8 @@ import { TranslatedText } from "@/shared/ui/TranslatedText";
 import { useLanguage } from "@/shared/context/LanguageContext";
 import { AssignmentWorkPage } from "@/features/student/AssignmentWorkPage";
 import { lazy, Suspense, useEffect } from "react";
-import { APP_NAME } from "@/data/models";
+import { APP_NAME, LANDING_TITLE } from "@/data/models";
+import { LandingPage } from "@/features/landing/LandingPage";
 import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "@/app/providers/AuthContext";
 import { AdminShell, OfficeShell, Shell, TeacherShell } from "@/app/shells/Shells";
@@ -70,12 +70,13 @@ import {
 import { ExerciseTagsPage } from "@/features/teacher/ExerciseTagsPage";
 export function App() {
   const { t } = useLanguage();
-  useEffect(() => {
-    document.title = APP_NAME;
-  }, []);
   const { session } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
+  const onLanding = !session && location.pathname === "/";
+  useEffect(() => {
+    document.title = onLanding ? LANDING_TITLE : APP_NAME;
+  }, [onLanding]);
   useEffect(() => {
     if (!session?.examSessionId) return;
     let active = true;
@@ -85,14 +86,14 @@ export function App() {
       running = true;
       try {
         const result = await apiFetch<{ locked: boolean; violationLocked?: boolean }>("/api/exam-auth/status");
-        if (active && result.locked && !result.violationLocked && location.pathname !== "/exam-login") {
+        if (active && result.locked && !result.violationLocked && location.pathname !== "/login") {
           window.dispatchEvent(new Event("exam-access-locked"));
-          navigate("/exam-login", { replace: true });
+          navigate("/login", { replace: true });
         }
       } catch (e) {
-        if (active && e instanceof ApiError && [401, 403].includes(e.status) && location.pathname !== "/exam-login") {
+        if (active && e instanceof ApiError && [401, 403].includes(e.status) && location.pathname !== "/login") {
           window.dispatchEvent(new Event("exam-access-locked"));
-          navigate("/exam-login", { replace: true });
+          navigate("/login", { replace: true });
         }
       } finally {
         running = false;
@@ -113,9 +114,9 @@ export function App() {
       <Routes>
         <Route
           path="/"
-          element={<HomeRedirect />}
+          element={session ? <HomeRedirect /> : <LandingPage />}
         />
-        <Route path="/exam-login" element={<ExamLoginPage/>}/>
+        <Route path="/exam-login" element={<Navigate replace to="/login"/>}/>
         <Route path="/extra" element={<ExtraHome/>}/>
         <Route path="/proctor" element={<ProctorPage/>}/>
         <Route path="/proctor/:sessionId" element={<ProctorPage/>}/>

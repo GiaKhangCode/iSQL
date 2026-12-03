@@ -27,10 +27,6 @@ function persist(user: StudentSession, token: string) {
 }
 
 export const authService = {
-  async examLogin(username:string,password:string) {
-    const data=await apiFetch("/api/exam-auth/login",{method:"POST",body:JSON.stringify({username,password})});
-    return persist(data.user,data.access_token);
-  },
   async login(email: string, password: string) {
     if (!email.trim() || !password.trim())
       throw new Error("Enter an email/account and a password.");
