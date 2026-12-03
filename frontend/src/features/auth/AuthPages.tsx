@@ -4,6 +4,7 @@ import { useState, type FormEvent } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "@/app/providers/AuthContext";
 import { LoginLayout } from "@/features/auth/LoginLayout";
+import { ExamAccessNotice } from "@/features/auth/ExamAccessNotice";
 import { PasswordField, type Errors } from "@/features/auth/AuthParts";
 import { notify } from "@/shared/ui/notify";
 
@@ -62,6 +63,7 @@ export function LoginPage() {
   }
   return (
     <LoginLayout>
+      <ExamAccessNotice />
       <form onSubmit={submit} noValidate>
         <label className="field" htmlFor="login-email">
           <TranslatedText>{tr("Email or exam username")}</TranslatedText>

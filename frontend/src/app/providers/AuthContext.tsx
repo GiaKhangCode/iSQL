@@ -16,7 +16,6 @@ type Auth = {
   /** Ghi nhớ khu vực người dùng vừa chọn/vừa vào (chỉ ảnh hưởng trang chủ). */
   chooseArea: (areaId: string) => void;
   login: (email: string, password: string) => Promise<StudentSession>;
-  examLogin: (username:string,password:string) => Promise<StudentSession>;
   logout: () => void;
 };
 type Access={key:string;permissions:string[];roles:AccessRole[];direct:string[];error:string};
@@ -57,11 +56,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if(!session?.id)return;
       writePreferredArea(session.id,areaId);
       setChosen({userId:session.id,areaId});
-    },
-    examLogin: async (username,password)=>{
-      const user=await authService.examLogin(username,password);
-      setSession(user);
-      return user;
     },
     login: async (e, p) => {
       const user = await authService.login(e, p);

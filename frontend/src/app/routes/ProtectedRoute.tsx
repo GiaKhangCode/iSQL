@@ -73,7 +73,9 @@ export function ProtectedRoute() {
 
 export function PublicOnlyRoute() {
   const session = useAuth().session;
-  return session ? <Navigate to="/" replace /> : <Outlet />;
+  const { pathname } = useLocation();
+  // Tài khoản thi đang đăng nhập vẫn mở được /login để xem mã phiên khi bị khóa.
+  return session && !(session.examSessionId && pathname === "/login") ? <Navigate to="/" replace /> : <Outlet />;
 }
 
 /**
