@@ -22,6 +22,7 @@ function describeExtraActivity(action: string): string | null {
   const assigned = /^Assigned instructor\s+\S+\s+\((theory|practical)\)\s+to class\s+(.+)$/i.exec(action);
   if (assigned) return `Phân công giảng viên ${kinds[assigned[1].toLowerCase()]} cho lớp ${assigned[2]}`;
 
+  if (action.startsWith("results:unpublish:")) return "Ẩn kết quả thi / bài tập";
   if (action.startsWith("exam_admission_unlock:")) return "Mở khóa tài khoản thi cho sinh viên";
   return null;
 }
@@ -153,6 +154,11 @@ function describeActivity(action: string): string {
   // content:copy:<kind>:<id>
   if (action.startsWith("content:copy:")) {
     return "Sao chép bài tập từ thư viện";
+  }
+
+  // results:publish:<id>
+  if (action.startsWith("results:publish:")) {
+    return "Công bố kết quả thi / bài tập";
   }
 
   // Created class <id>

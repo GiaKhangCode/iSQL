@@ -25,6 +25,8 @@ try {
     `content:share:problem:${U1}:${U2}:edit=True`,
     `content:revoke:library:${U1}:${U2}`,
     `content:copy:problem:${U1}`,
+    `results:publish:${U1}`,
+    `results:unpublish:${U1}`,
     `exam_admission_unlock:${U1}:${U2}`,
     `proctor:unlock:${U1}:${U2}`,
     `proctor:add_student:${U1}:${U2}`,
