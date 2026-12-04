@@ -17,6 +17,11 @@ return Application::configure(basePath: dirname(__DIR__))
             fn (Request $request) => $request->is('api/*') ? null : '/login'
         );
 
+        // Token đăng nhập nằm trong cookie HttpOnly: chép thành header Bearer trước khi auth:sanctum chạy.
+        $middleware->api(prepend: [
+            \App\Http\Middleware\AuthenticateWithTokenCookie::class,
+        ]);
+
         $middleware->alias([
             'active'     => \App\Http\Middleware\EnsureActiveAccount::class,
             'capability' => \App\Http\Middleware\CapabilityMiddleware::class,
