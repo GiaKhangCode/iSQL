@@ -146,9 +146,12 @@ class AuthController extends Controller
                 'message' => 'Nếu email thuộc về một tài khoản, mã xác thực đã được gửi đến email đó.',
             ], 200);
         } catch (\Throwable $e) {
-            // Lỗi CSDL có thể chép cả câu lệnh kèm giá trị vào thông báo: che mọi dãy 6 số trước khi ghi log.
-            $reason = preg_replace('/\d{6}/', '******', $e->getMessage());
-            \Illuminate\Support\Facades\Log::error('Lỗi khi gửi email OTP: ' . get_class($e) . ': ' . $reason);
+            // Thông báo của lỗi CSDL chép nguyên câu lệnh kèm giá trị (email, bản băm của mã): chỉ ghi mã lỗi.
+            // Lỗi khác vẫn ghi thông báo nhưng che mọi dãy 6 số.
+            $reason = $e instanceof \Illuminate\Database\QueryException
+                ? 'SQLSTATE ' . $e->getCode() . ' (driver ' . ($e->errorInfo[1] ?? '?') . ')'
+                : preg_replace('/\d{6}/', '******', $e->getMessage());
+            \Illuminate\Support\Facades\Log::error('Lỗi khi tạo mã OTP: ' . get_class($e) . ': ' . $reason);
             return response()->json([
                 'detail' => 'Không thể gửi email OTP. Vui lòng thử lại sau hoặc liên hệ quản trị viên.',
             ], 500);

@@ -38,3 +38,10 @@ Artisan::command('grading:retry {--older-than=15 : Số phút chờ trước khi
     $count = $attempts->redispatchUngraded((int) $this->option('older-than'));
     $this->info("Đã đưa lại {$count} lượt vào hàng đợi chấm.");
 })->purpose('Chấm lại các lượt chấm lỗi hoặc bị kẹt');
+
+Artisan::command('auth:prune-reset-codes', function (\App\Services\UserService $users) {
+    $count = $users->pruneExpiredPasswordResetOtps();
+    $this->info("Đã xóa {$count} mã đặt lại mật khẩu hết hạn.");
+})->purpose('Xóa các mã đặt lại mật khẩu đã hết hạn');
+
+\Illuminate\Support\Facades\Schedule::command('auth:prune-reset-codes')->daily();
