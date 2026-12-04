@@ -51,7 +51,7 @@ services:
     container_name: isql_queue
     restart: unless-stopped
     user: www-data
-    command: ["php", "artisan", "queue:work", "redis", "--queue=grading", "--timeout=600", "--sleep=1", "--max-time=3600"]
+    command: ["php", "artisan", "queue:work", "redis", "--queue=grading,imports", "--timeout=600", "--sleep=1", "--max-time=3600"]
     volumes:
       - ../backend:/var/www/html
       - isql_vendor:/var/www/html/vendor

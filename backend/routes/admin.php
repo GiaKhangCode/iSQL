@@ -18,6 +18,7 @@ Route::middleware(['auth:sanctum', 'active'])->group(function () {
     Route::get('/users', [UserController::class, 'index']);
     Route::post('/users', [UserController::class, 'store']);
     Route::post('/users/import', [UserController::class, 'importCsv']);
+    Route::get('/users/import/{importId}', [UserController::class, 'importStatus']);
     Route::get('/users/role-options', [UserController::class, 'roleOptions']);
     Route::get('/users/export', [UserController::class, 'export']);
     Route::get('/users/{id}', [UserController::class, 'show']);

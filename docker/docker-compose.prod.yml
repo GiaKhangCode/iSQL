@@ -95,7 +95,7 @@ services:
     pull_policy: never
     restart: unless-stopped
     user: www-data
-    command: ["php", "artisan", "queue:work", "redis", "--queue=grading", "--timeout=600", "--sleep=1", "--max-time=3600"]
+    command: ["php", "artisan", "queue:work", "redis", "--queue=grading,imports", "--timeout=600", "--sleep=1", "--max-time=3600"]
     # Chờ lượt chấm đang chạy xong rồi mới dừng.
     stop_grace_period: 120s
     depends_on:

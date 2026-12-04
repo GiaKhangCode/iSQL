@@ -3,7 +3,7 @@ import { TranslatedText } from "@/shared/ui/TranslatedText";
 import { useLanguage } from "@/shared/context/LanguageContext";
 import React, { useEffect, useState, useRef, type FormEvent, type ReactNode } from "react";
 import { Dialog } from "@/shared/ui/ui";
-import { adminService, type AdminUser, type RoleOption } from "@/features/admin/adminService";
+import { adminService, type AdminUser, type RoleOption, type UserImportStatus } from "@/features/admin/adminService";
 import { teacherService } from "@/shared/api/teacherService";
 import { notify } from "@/shared/ui/notify";
 
@@ -82,6 +82,9 @@ export function BulkImportDialog({ onClose, onSuccess }: { onClose: () => void; 
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<any>(null);
   const [isDragging, setIsDragging] = useState(false);
+  const [progress, setProgress] = useState<UserImportStatus | null>(null);
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -134,15 +137,31 @@ export function BulkImportDialog({ onClose, onSuccess }: { onClose: () => void; 
     }
     setLoading(true);
     setResult(null);
+    setProgress(null);
 
     try {
-      const response = await adminService.importUsers(file);
-      setResult(response);
-      toastImportResult(response, tr);
+      // Máy chủ kiểm tra file ngay (lỗi từng dòng trả về 422), còn tạo tài khoản chạy trên hàng đợi: hỏi lại tiến độ.
+      let status = await adminService.importUsers(file);
+      while (mounted.current && status.status !== "done" && status.status !== "failed") {
+        setProgress(status);
+        await new Promise((resolve) => window.setTimeout(resolve, 1000));
+        if (!mounted.current) return;
+        status = await adminService.getUserImport(status.id);
+      }
+      if (!mounted.current) return;
+      if (status.status === "failed") {
+        notify.error(tr("Import failed"), status.message ? tr(status.message) : undefined);
+        return;
+      }
+      setResult(status);
+      toastImportResult(status, tr);
     } catch (err: any) {
-      notify.fail(tr("Failed to import users"), err, tr);
+      if (mounted.current) notify.fail(tr("Failed to import users"), err, tr);
     } finally {
-      setLoading(false);
+      if (mounted.current) {
+        setLoading(false);
+        setProgress(null);
+      }
     }
   };
 
@@ -200,7 +219,11 @@ export function BulkImportDialog({ onClose, onSuccess }: { onClose: () => void; 
             </div>
 
             <p className="admin-muted" style={{ fontSize: "0.875rem", textAlign: "center", margin: "1rem 0" }}>
-              <TranslatedText>{tr("The CSV file must contain at least 2 columns:")}</TranslatedText> <code style={{ backgroundColor: "#f1f5f9", padding: "0.2rem 0.4rem", borderRadius: "4px" }}>name</code>, <code style={{ backgroundColor: "#f1f5f9", padding: "0.2rem 0.4rem", borderRadius: "4px" }}>email</code>.
+              <TranslatedText>{tr("Required columns:")}</TranslatedText>{" "}
+              {["email", "password", "name", "account_type"].map((column, index) => <React.Fragment key={column}>{index > 0 && ", "}<code style={{ backgroundColor: "#f1f5f9", padding: "0.2rem 0.4rem", borderRadius: "4px" }}>{column}</code></React.Fragment>)}
+              {" "}(<code>student</code> / <code>staff</code>).
+              <br />
+              <TranslatedText>{tr("Optional columns:")}</TranslatedText> role, initials, status, department. <TranslatedText>{tr("Up to 1000 rows per file.")}</TranslatedText>
             </p>
 
             <div style={{ backgroundColor: "#fffbeb", border: "1px solid #fef08a", borderRadius: "6px", padding: "0.75rem", marginTop: "0.75rem" }}>
@@ -213,7 +236,7 @@ export function BulkImportDialog({ onClose, onSuccess }: { onClose: () => void; 
             <div className="admin-dialog-actions" style={{ marginTop: "1.5rem" }}>
               <button type="button" className="button" onClick={onClose} disabled={loading}><TranslatedText>{tr("Cancel")}</TranslatedText></button>
               <button className="button primary" disabled={loading || !file}>
-                <TranslatedText>{loading ? tr("Importing...") : tr("Import Users")}</TranslatedText>
+                <TranslatedText>{progress ? `${tr("Creating accounts…")} ${progress.hashed_count}/${progress.total_processed}` : loading ? tr("Importing...") : tr("Import Users")}</TranslatedText>
               </button>
             </div>
           </>
