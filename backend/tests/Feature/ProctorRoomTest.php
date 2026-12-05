@@ -896,8 +896,8 @@ class ProctorRoomTest extends TestCase
 
             return $this->getJson('/api/exam-auth/status', ['Authorization' => "Bearer {$token}"]);
         };
-        $first = $login()->assertOk()->json('access_token');
-        $second = $login()->assertOk()->assertJsonPath('locked', true)->json('access_token');
+        $first = $login()->assertOk()->authToken();
+        $second = $login()->assertOk()->assertJsonPath('locked', true)->authToken();
         $pending = ExamBrowserSession::where('admission_id', $admission->id)->where('status', 'pending')->sole();
 
         Sanctum::actingAs($this->manager);

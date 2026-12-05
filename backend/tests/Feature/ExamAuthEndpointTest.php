@@ -84,7 +84,7 @@ class ExamAuthEndpointTest extends TestCase
     {
         $res = $this->examLogin($this->admission->username, self::PW, [], ['HTTP_USER_AGENT' => 'PX-Agent/1.0', 'REMOTE_ADDR' => '10.1.2.3'])
             ->assertOk()
-            ->assertJsonPath('token_type', 'bearer')
+            ->assertJsonMissingPath('access_token')
             ->assertJsonPath('locked', false)
             ->assertJsonPath('user.id', $this->student->id)
             ->assertJsonPath('user.examSessionId', $this->session->id)
@@ -115,6 +115,21 @@ class ExamAuthEndpointTest extends TestCase
         $name = DB::table('personal_access_tokens')->where('tokenable_id', $this->student->id)->latest('id')->value('name');
 
         $this->assertSame("exam:{$this->session->id}:{$browser->id}:{$this->admission->id}:3", $name);
+    }
+
+    public function test_exam_token_lives_in_an_http_only_cookie_and_expires_after_eight_hours(): void
+    {
+        $res = $this->examLogin($this->admission->username)->assertOk()->assertJsonMissingPath('access_token');
+
+        $cookie = $res->getCookie(\App\Services\Auth\AuthTokenService::COOKIE, false);
+        $this->assertNotNull($cookie);
+        $this->assertTrue($cookie->isHttpOnly());
+        $this->assertSame('/api', $cookie->getPath());
+
+        $expiresAt = \Illuminate\Support\Carbon::parse(
+            DB::table('personal_access_tokens')->where('tokenable_id', $this->student->id)->latest('id')->value('expires_at')
+        );
+        $this->assertEqualsWithDelta(now()->addHours(8)->timestamp, $expiresAt->timestamp, 60);
     }
 
     public function test_user_agent_is_truncated_to_500_characters(): void
@@ -381,7 +396,7 @@ class ExamAuthEndpointTest extends TestCase
 
     public function test_status_of_an_active_exam_login(): void
     {
-        $token = $this->examLogin($this->admission->username)->json('access_token');
+        $token = $this->examLogin($this->admission->username)->authToken();
         $browser = ExamBrowserSession::where('admission_id', $this->admission->id)->sole();
 
         $this->examStatus($token)
@@ -398,7 +413,7 @@ class ExamAuthEndpointTest extends TestCase
 
     public function test_status_marks_the_browser_as_seen_and_creates_the_access_state(): void
     {
-        $token = $this->examLogin($this->admission->username)->json('access_token');
+        $token = $this->examLogin($this->admission->username)->authToken();
         ExamBrowserSession::where('admission_id', $this->admission->id)->update(['last_seen_at' => now()->subDay()]);
         ExamAccessState::where('session_id', $this->session->id)->delete();
 
@@ -411,8 +426,8 @@ class ExamAuthEndpointTest extends TestCase
 
     public function test_status_is_locked_for_a_pending_browser_and_unlocked_for_the_active_one(): void
     {
-        $active = $this->examLogin($this->admission->username)->json('access_token');
-        $pending = $this->examLogin($this->admission->username)->json('access_token');
+        $active = $this->examLogin($this->admission->username)->authToken();
+        $pending = $this->examLogin($this->admission->username)->authToken();
 
         $this->examStatus($pending)->assertOk()->assertJsonPath('locked', true)->assertJsonPath('violationLocked', false);
         // Người dùng bị khóa theo trạng thái truy cập (đăng nhập trùng) nên trình duyệt đang hoạt động cũng bị khóa.
@@ -425,7 +440,7 @@ class ExamAuthEndpointTest extends TestCase
 
     public function test_status_reports_violation_lock_only_for_a_submitted_attempt_finished_by_violations(): void
     {
-        $token = $this->examLogin($this->admission->username)->json('access_token');
+        $token = $this->examLogin($this->admission->username)->authToken();
         $attempt = ActivityAttempt::create([
             'assignment_id' => $this->session->id, 'user_id' => $this->student->id, 'status' => 'submitted',
             'drafts' => [], 'violations' => [], 'started_at' => now(), 'finish_reason' => 'violations',
@@ -453,7 +468,7 @@ class ExamAuthEndpointTest extends TestCase
         $revoked->forceFill(['updated_at' => now()->addDay()])->save();
 
         $this->app['auth']->forgetGuards();
-        $token = $this->postJson('/api/auth/login', ['email' => $this->student->email, 'password' => 'real-pass-123'])->json('access_token');
+        $token = $this->postJson('/api/auth/login', ['email' => $this->student->email, 'password' => 'real-pass-123'])->authToken();
 
         // Bản ghi cập nhật gần nhất không bị thu hồi là ca của test (updated_at = bây giờ).
         $this->examStatus($token)->assertOk()->assertJsonPath('sessionId', $this->session->id);
@@ -464,7 +479,7 @@ class ExamAuthEndpointTest extends TestCase
     {
         $stranger = $this->makeStudent();
         $this->app['auth']->forgetGuards();
-        $token = $this->postJson('/api/auth/login', ['email' => $stranger->email, 'password' => 'real-pass-123'])->json('access_token');
+        $token = $this->postJson('/api/auth/login', ['email' => $stranger->email, 'password' => 'real-pass-123'])->authToken();
 
         $this->examStatus($token)->assertStatus(403)->assertJsonPath('detail', 'Chỉ dùng cho tài khoản ca thi.');
 
@@ -481,7 +496,7 @@ class ExamAuthEndpointTest extends TestCase
         $latest->update(['started_at' => now()->addMinute()]);
 
         $this->app['auth']->forgetGuards();
-        $token = $this->postJson('/api/auth/login', ['email' => $this->student->email, 'password' => 'real-pass-123'])->json('access_token');
+        $token = $this->postJson('/api/auth/login', ['email' => $this->student->email, 'password' => 'real-pass-123'])->authToken();
 
         $this->examStatus($token)->assertOk()->assertJsonPath('browserCode', $latest->browser_code)->assertJsonPath('locked', true);
     }
@@ -489,14 +504,14 @@ class ExamAuthEndpointTest extends TestCase
     public function test_status_without_any_browser_session_is_locked_with_an_empty_code(): void
     {
         $this->app['auth']->forgetGuards();
-        $token = $this->postJson('/api/auth/login', ['email' => $this->student->email, 'password' => 'real-pass-123'])->json('access_token');
+        $token = $this->postJson('/api/auth/login', ['email' => $this->student->email, 'password' => 'real-pass-123'])->authToken();
 
         $this->examStatus($token)->assertOk()->assertJsonPath('locked', true)->assertJsonPath('browserCode', '');
     }
 
     public function test_status_for_a_deleted_session_is_404(): void
     {
-        $token = $this->examLogin($this->admission->username)->json('access_token');
+        $token = $this->examLogin($this->admission->username)->authToken();
         DB::table('assignments')->where('id', $this->session->id)->delete();
 
         $this->examStatus($token)->assertStatus(404);

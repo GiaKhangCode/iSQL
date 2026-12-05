@@ -106,12 +106,12 @@ class ExamAdmissionLoginTest extends TestCase
         $res = $this->login($this->admission->username, self::TEMP_PASSWORD);
 
         $res->assertOk()
-            ->assertJsonPath('token_type', 'bearer')
+            ->assertJsonMissingPath('access_token')
             ->assertJsonPath('user.id', $this->student->id)
             ->assertJsonPath('user.examSessionId', $this->session->id)
             ->assertJsonPath('user.exam_session_id', $this->session->id)
             ->assertJsonPath('locked', false);
-        $this->assertNotEmpty($res->json('access_token'));
+        $this->assertNotEmpty($res->authToken());
 
         // Tài khoản ca thi được đánh dấu đã sử dụng.
         $this->admission->refresh();
@@ -125,7 +125,7 @@ class ExamAdmissionLoginTest extends TestCase
 
     public function test_exam_token_is_scoped_to_the_exam_session(): void
     {
-        $token = $this->login($this->admission->username, self::TEMP_PASSWORD)->json('access_token');
+        $token = $this->login($this->admission->username, self::TEMP_PASSWORD)->authToken();
 
         $this->withHeader('Authorization', "Bearer {$token}")
             ->getJson('/api/auth/me')

@@ -98,6 +98,7 @@ cp backend/.env.example backend/.env
 > - Khi chạy bằng Docker, các thông số kết nối MySQL, SQL Server và Redis (`DB_HOST=mysql`, `DB_PASSWORD=root`, `SQLSRV_HOST=mssql`, `REDIS_HOST=redis`,...) lấy từ `docker/docker-compose.yml` và ghi đè giá trị trong `.env`.
 > - Giữ `CACHE_STORE=redis` như trong file mẫu.
 > - Nếu chưa cấu hình Gmail App Password để gửi mã OTP qua email, có thể đặt tạm `MAIL_MAILER=log` để xem mã trong `backend/storage/logs/laravel.log`.
+>   Kiểm tra cấu hình gửi thư thật: `docker exec isql_php php artisan mail:test <email>`.
 
 #### Bước 2: Khởi động các containers Docker
 
@@ -292,7 +293,14 @@ Một **vai trò** là tập các mã quyền (`practice.solve`, `problem.create
 
 ## 📡 Danh Mục API Endpoints Chính
 
-- `/api/auth/*`: Đăng nhập, quên mật khẩu qua OTP email, thông tin cá nhân (`/me`), quyền hiệu lực, vai trò (khu vực) và quyền gán riêng (`/permissions`).
+- `/api/auth/*`: Đăng nhập, đăng xuất (`/logout`, `/logout-all`), quên mật khẩu qua OTP email (mã 6 số, hạn 15 phút, 5 lần thử, mỗi email chỉ giữ mã mới nhất; `php artisan auth:prune-reset-codes` dọn mã hết hạn), thông tin cá nhân (`/me`), quyền hiệu lực, vai trò (khu vực) và quyền gán riêng (`/permissions`).
+
+> 🔐 **Token đăng nhập:** `POST /api/auth/login` (và đăng nhập tài khoản thi) không trả token trong JSON mà đặt cookie
+> `isql_token` (HttpOnly, SameSite=Lax, path `/api`, Secure theo `SESSION_SECURE_COOKIE`), nên JavaScript không đọc được.
+> Trình duyệt tự gửi cookie khi gọi `/api` cùng origin; request thay đổi dữ liệu dùng cookie phải có `Origin`/`Referer`
+> nằm trong `CORS_ALLOWED_ORIGINS` hoặc `APP_URL`. Token hết hạn sau `SANCTUM_EXPIRATION` phút (mặc định 7 ngày; tài khoản
+> thi 8 giờ). `POST /api/auth/logout` thu hồi token của thiết bị hiện tại và xóa cookie. Công cụ như Postman có thể dùng
+> cookie jar, hoặc gửi `Authorization: Bearer <token>` như trước.
 - `/api/admin/users/*`: Quản lý người dùng, nhập danh sách qua CSV (chạy nền, xem mục Import tài khoản ở trên), đặt lại mật khẩu sinh viên.
 - `/api/admin/classes/*`, `/api/admin/courses`, `/api/admin/terms`: Lớp học, phân công giảng viên, danh sách sinh viên, danh mục môn học và học kỳ.
 - `/api/admin/overview/*` & `/api/admin/sandbox`: Tổng quan hệ thống và dọn schema bài làm.

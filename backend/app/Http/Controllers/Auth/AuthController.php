@@ -8,11 +8,13 @@ use App\Http\Requests\Auth\ResetPasswordRequest;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Auth\LoginRequest;
 use App\Models\ExamAdmission;
+use App\Services\Auth\AuthTokenService;
 use App\Services\ExamAdmissionService;
 use App\Services\ExamLoginService;
 use App\Services\UserService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Validation\Rule;
 use Exception;
 
@@ -26,11 +28,18 @@ class AuthController extends Controller
 
     protected ExamLoginService $examLoginService;
 
-    public function __construct(UserService $userService, ExamAdmissionService $examAdmissionService, ExamLoginService $examLoginService)
-    {
+    protected AuthTokenService $tokens;
+
+    public function __construct(
+        UserService $userService,
+        ExamAdmissionService $examAdmissionService,
+        ExamLoginService $examLoginService,
+        AuthTokenService $tokens,
+    ) {
         $this->userService = $userService;
         $this->examAdmissionService = $examAdmissionService;
         $this->examLoginService = $examLoginService;
+        $this->tokens = $tokens;
     }
 
     public function login(LoginRequest $request): JsonResponse
@@ -41,13 +50,12 @@ class AuthController extends Controller
         // 1. First try standard user authentication
         try {
             $user = $this->userService->authenticate($accountInput, $password);
-            $token = $user->createToken('auth-token')->plainTextToken;
+            $token = $this->tokens->issue($user, 'auth-token');
 
+            // Token chỉ nằm trong cookie HttpOnly, không trả trong JSON để JavaScript không đọc được.
             return response()->json([
-                'access_token' => $token,
-                'token_type'   => 'bearer',
-                'user'         => $this->formatAuthUser($user),
-            ], 200);
+                'user' => $this->formatAuthUser($user),
+            ], 200)->withCookie($this->tokens->cookie($token));
         } catch (Exception $e) {
             // If the user account is locked, return 403 immediately
             if ($e->getCode() === 403 || str_contains($e->getMessage(), 'bị vô hiệu hóa')) {
@@ -104,6 +112,29 @@ class AuthController extends Controller
         }
     }
 
+    /**
+     * POST /api/auth/logout: thu hồi token của thiết bị này và xóa cookie. Luôn trả 204, kể cả khi token đã hết hạn
+     * hoặc không có, để trình duyệt chắc chắn bỏ cookie. Cookie ca thi (mã trình duyệt) được giữ lại: xóa nó thì
+     * lần đăng nhập lại trong ca sẽ bị coi là trình duyệt mới và phải chờ giám thị duyệt.
+     */
+    public function logout(Request $request): Response
+    {
+        $user = $request->user('sanctum');
+        if ($user) {
+            $this->tokens->revokeCurrent($user);
+        }
+
+        return response()->noContent()->withCookie($this->tokens->forgetCookie());
+    }
+
+    /** POST /api/auth/logout-all: thu hồi mọi token của tài khoản (đăng xuất khỏi mọi thiết bị). */
+    public function logoutAll(Request $request): JsonResponse
+    {
+        $revoked = $this->tokens->revokeAll($request->user());
+
+        return response()->json(['revoked' => $revoked])->withCookie($this->tokens->forgetCookie());
+    }
+
     public function me(Request $request): JsonResponse
     {
         $user = $request->user();
@@ -146,9 +177,12 @@ class AuthController extends Controller
                 'message' => 'Nếu email thuộc về một tài khoản, mã xác thực đã được gửi đến email đó.',
             ], 200);
         } catch (\Throwable $e) {
-            // Lỗi CSDL có thể chép cả câu lệnh kèm giá trị vào thông báo: che mọi dãy 6 số trước khi ghi log.
-            $reason = preg_replace('/\d{6}/', '******', $e->getMessage());
-            \Illuminate\Support\Facades\Log::error('Lỗi khi gửi email OTP: ' . get_class($e) . ': ' . $reason);
+            // Thông báo của lỗi CSDL chép nguyên câu lệnh kèm giá trị (email, bản băm của mã): chỉ ghi mã lỗi.
+            // Lỗi khác vẫn ghi thông báo nhưng che mọi dãy 6 số.
+            $reason = $e instanceof \Illuminate\Database\QueryException
+                ? 'SQLSTATE ' . $e->getCode() . ' (driver ' . ($e->errorInfo[1] ?? '?') . ')'
+                : preg_replace('/\d{6}/', '******', $e->getMessage());
+            \Illuminate\Support\Facades\Log::error('Lỗi khi tạo mã OTP: ' . get_class($e) . ': ' . $reason);
             return response()->json([
                 'detail' => 'Không thể gửi email OTP. Vui lòng thử lại sau hoặc liên hệ quản trị viên.',
             ], 500);

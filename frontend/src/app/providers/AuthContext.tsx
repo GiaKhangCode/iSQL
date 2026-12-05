@@ -16,7 +16,8 @@ type Auth = {
   /** Ghi nhớ khu vực người dùng vừa chọn/vừa vào (chỉ ảnh hưởng trang chủ). */
   chooseArea: (areaId: string) => void;
   login: (email: string, password: string) => Promise<StudentSession>;
-  logout: () => void;
+  /** Về trạng thái chưa đăng nhập ngay; promise xong khi máy chủ đã thu hồi token (hoặc lỗi mạng). */
+  logout: () => Promise<void>;
 };
 type Access={key:string;permissions:string[];roles:AccessRole[];direct:string[];error:string};
 const AuthContext = createContext<Auth | null>(null);
@@ -63,8 +64,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return user;
     },
     logout: () => {
-      authService.logout();
+      const request = authService.logout();
       setSession(null);
+      return request;
     },
   };
   return <AuthContext.Provider value={auth}>{children}</AuthContext.Provider>;

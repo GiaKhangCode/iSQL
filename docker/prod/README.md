@@ -37,6 +37,8 @@ với mật khẩu ghi sẵn trong mã.
    bash docker/prod/deploy.sh
    ```
 6. Đăng nhập bằng `ADMIN_EMAIL`, đổi mật khẩu, rồi xóa `ADMIN_EMAIL` và `ADMIN_PASSWORD` khỏi `.env`.
+7. Cấu hình gửi thư (`MAIL_MAILER=smtp`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_FROM_ADDRESS`) rồi chạy `mail:test` (bảng
+   Vận hành). Để mặc định `MAIL_MAILER=log` thì trang Quên mật khẩu vẫn báo "đã gửi mã" nhưng không ai nhận được thư.
 
 Quản trị viên chỉ có 4 quyền (tổng quan, người dùng, lớp, vai trò). Tạo tài khoản giảng viên và giáo vụ khoa trên trang
 Người dùng rồi gán vai trò tương ứng.
@@ -49,6 +51,10 @@ git pull --ff-only
 bash docker/prod/deploy.sh
 ```
 
+Mỗi lần triển khai, `migrate` cũng xóa token đăng nhập đã hết hạn (`sanctum:prune-expired`); production không chạy
+`schedule:run` nên đây là lúc dọn duy nhất. Token hết hạn sau `SANCTUM_EXPIRATION` phút (mặc định 7 ngày, tài khoản thi
+8 giờ). Bản cập nhật chuyển token sang cookie HttpOnly bắt mọi người đăng nhập lại một lần.
+
 Không cập nhật trong lúc đang thi. Sửa `docker/mssql/init-app-login.sql` thì `deploy.sh` cũng chạy lại `mssql-init`.
 
 ## Vận hành
@@ -60,6 +66,8 @@ Không cập nhật trong lúc đang thi. Sửa `docker/mssql/init-app-login.sql
 | Xem trạng thái | `dc ps` |
 | Xem log | `dc logs -f --tail 100 php queue` |
 | Chấm lại lượt lỗi hoặc bị kẹt | `dc exec -u www-data php php artisan grading:retry` |
+| Thử gửi thư OTP | `dc exec -u www-data php php artisan mail:test <email>` |
+| Xóa mã quên mật khẩu hết hạn | `dc exec -u www-data php php artisan auth:prune-reset-codes` (cũng chạy sau mỗi `migrate`) |
 | Sao lưu | `bash docker/prod/backup.sh` |
 | Sao lưu hằng ngày lúc 02:00 | `crontab -e`: `0 2 * * * cd ~/isql && bash docker/prod/backup.sh >> ~/isql-backup.log 2>&1` |
 
