@@ -49,6 +49,10 @@ git pull --ff-only
 bash docker/prod/deploy.sh
 ```
 
+Mỗi lần triển khai, `migrate` cũng xóa token đăng nhập đã hết hạn (`sanctum:prune-expired`); production không chạy
+`schedule:run` nên đây là lúc dọn duy nhất. Token hết hạn sau `SANCTUM_EXPIRATION` phút (mặc định 7 ngày, tài khoản thi
+8 giờ). Bản cập nhật chuyển token sang cookie HttpOnly bắt mọi người đăng nhập lại một lần.
+
 Không cập nhật trong lúc đang thi. Sửa `docker/mssql/init-app-login.sql` thì `deploy.sh` cũng chạy lại `mssql-init`.
 
 ## Vận hành
