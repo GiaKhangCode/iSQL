@@ -815,8 +815,8 @@ php artisan db:seed
 # 6. Khởi động server phát triển
 php artisan serve --port=8000
 
-# 7. Khởi động Queue Worker (chấm bài nền)
-php artisan queue:work redis --queue=grading
+# 7. Khởi động Queue Worker (chấm bài nền, rồi tới import tài khoản CSV)
+php artisan queue:work redis --queue=grading,imports
 ```
 
 ---

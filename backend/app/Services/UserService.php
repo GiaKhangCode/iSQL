@@ -237,6 +237,12 @@ class UserService
      */
     public function createUser(array $data, ?User $actor = null): User
     {
+        return $this->storeUser($data, Hash::make($data['password']), $actor);
+    }
+
+    /** Như createUser nhưng mật khẩu đã được băm sẵn (import băm từng phần trên hàng đợi). */
+    private function storeUser(array $data, string $hashedPassword, ?User $actor): User
+    {
         $role = $this->resolveInitialRole($data['role_id'] ?? $data['role'] ?? null);
         if ($role !== null) {
             $this->assertMayGrantRole($role, $actor);
@@ -251,7 +257,7 @@ class UserService
         // quyền chỉ có hiệu lực khi tài khoản Active.
         return User::create([
             'email'           => $data['email'],
-            'hashed_password' => Hash::make($data['password']),
+            'hashed_password' => $hashedPassword,
             'name'            => $data['name'],
             'initials'        => $initials ?: 'US',
             'account_type'    => $data['account_type'],
@@ -404,15 +410,54 @@ class UserService
         return $user->refresh();
     }
 
-    public function importCsvRows(array $rows, ?User $actor = null): array
+    /**
+     * Tạo các tài khoản đã đọc từ CSV, tất cả hoặc không gì. Mỗi dòng có sẵn 'hashed_password'
+     * (UserImportService băm từng phần trên hàng đợi), nên bước này chỉ còn ghi CSDL.
+     *
+     * @param array<int, array<string, mixed>> $rows
+     * @return array<int, User>
+     */
+    public function insertImportedUsers(array $rows, ?User $actor = null): array
     {
         return DB::transaction(function () use ($rows, $actor): array {
             $users = [];
             foreach ($rows as $row) {
-                $users[] = $this->createUser($row, $actor);
+                $users[] = $this->storeUser($row, $row['hashed_password'], $actor);
             }
 
             return $users;
         });
+    }
+
+    /** @var array<string, string|null> lỗi vai trò đã kiểm, theo tên vai trò (trong một request) */
+    private array $importRoleErrors = [];
+
+    /**
+     * Lỗi của cột role trong một dòng CSV, null nếu hợp lệ: vai trò phải tồn tại và người import phải
+     * được phép cấp nó. Kiểm ngay lúc đọc file để báo kèm số dòng.
+     */
+    public function importRoleError(?string $role, ?User $actor): ?string
+    {
+        if ($role === null || trim($role) === '') {
+            return null;
+        }
+        $key = mb_strtolower(trim($role));
+        if (array_key_exists($key, $this->importRoleErrors)) {
+            return $this->importRoleErrors[$key];
+        }
+
+        try {
+            $resolved = $this->resolveInitialRole($role);
+            if ($resolved !== null) {
+                $this->assertMayGrantRole($resolved, $actor);
+            }
+            $error = null;
+        } catch (ValidationException $e) {
+            $error = collect($e->errors())->flatten()->first();
+        } catch (HttpException $e) {
+            $error = $e->getMessage();
+        }
+
+        return $this->importRoleErrors[$key] = $error;
     }
 }

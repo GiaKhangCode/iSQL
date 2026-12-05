@@ -67,7 +67,18 @@ export type UserFilters = {
   /** Email: return the page that contains this account. */
   focus?: string;
 };
-export type UserPage = { data: AdminUser[]; total: number; page: number; perPage: number };
+/** Một lượt import tài khoản từ CSV: queued → running (băm mật khẩu) → saving → done | failed. */
+export type UserImportStatus = {
+  id: string;
+  status: "queued" | "running" | "saving" | "done" | "failed";
+  total_processed: number;
+  hashed_count: number;
+  success_count: number;
+  failed_count: number;
+  errors: { row: number; email: string; error: string }[];
+  message: string | null;
+};
+export type UserPage ={ data: AdminUser[]; total: number; page: number; perPage: number };
 
 export const adminService = {
   /** One page of accounts; filtering, searching and sorting (by creation date) happen on the server. */
@@ -116,7 +127,8 @@ export const adminService = {
     });
   },
 
-  async importUsers(file: File): Promise<any> {
+  /** Kiểm tra file và bắt đầu tạo tài khoản trên hàng đợi; hỏi tiến độ bằng getUserImport. */
+  async importUsers(file: File): Promise<UserImportStatus> {
     const formData = new FormData();
     formData.append("file", file);
 
@@ -124,6 +136,10 @@ export const adminService = {
       method: "POST",
       body: formData,
     });
+  },
+
+  async getUserImport(id: string): Promise<UserImportStatus> {
+    return apiFetch(`/api/admin/users/import/${encodeURIComponent(id)}`);
   },
 
   async getClasses(): Promise<any[]> {

@@ -129,6 +129,7 @@ Thư mục `app/` là nơi chứa hầu hết toàn bộ mã nguồn nghiệp v�
     * [SqlQueryGrader.php](./app/Services/Grading/SqlQueryGrader.php): Thực thi câu truy vấn của sinh viên và so sánh bảng kết quả với đáp án của giáo viên (50%).
     * [ExamSessionGradingService.php](./app/Services/Grading/ExamSessionGradingService.php): Nhạc trưởng tổng hợp 3 phần thi của ca thi để tính điểm tổng.
   * [SubmissionQueueService.php](./app/Services/SubmissionQueueService.php): Điều phối việc đẩy bài nộp vào hàng đợi Redis để chấm điểm ngầm.
+  * [UserImportService.php](./app/Services/UserImportService.php): Import tài khoản từ CSV trên hàng đợi: bắt đầu lượt import, băm từng phần, ghi tất cả qua `UserService::insertImportedUsers` (một transaction), lưu tiến độ trong cache cho `GET /api/admin/users/import/{id}`.
 
 #### 1.4 [app/Jobs/](./app/Jobs)
 * **Vai trò:** Chứa các tác vụ chạy ngầm bất đồng bộ (Background Queue Jobs).
@@ -136,6 +137,7 @@ Thư mục `app/` là nơi chứa hầu hết toàn bộ mã nguồn nghiệp v�
 * **Các file tiêu biểu:**
   * [GradeSubmissionJob.php](./app/Jobs/GradeSubmissionJob.php): Chấm điểm bài làm luyện tập.
   * [GradeExamSessionJob.php](./app/Jobs/GradeExamSessionJob.php): Chấm điểm bài thi của ca thi (DDL + DML + SQL). Đã đổi tên từ `GradeContestExamJob`; xả hàng đợi `grading` trước khi triển khai vì job cũ trong Redis sẽ lỗi.
+  * [ImportUsersJob.php](./app/Jobs/ImportUsersJob.php): Một bước import tài khoản từ CSV (hàng đợi `imports`): băm mật khẩu 25 dòng rồi đặt job cho phần kế tiếp, phần cuối ghi tất cả. Dữ liệu job được mã hóa (`ShouldBeEncrypted`), không thử lại (`$tries = 1`). Logic nằm ở `UserImportService`.
 
 #### 1.5 [app/Console/](./app/Console)
 * **Vai trò:** Nơi chứa các lệnh dòng lệnh tùy biến (`php artisan custom:command`) hoặc cronjob định kỳ.
@@ -255,6 +257,7 @@ Thư mục `app/` là nơi chứa hầu hết toàn bộ mã nguồn nghiệp v�
 * **Các thư mục con:**
   * **[Feature/](./tests/Feature)**: Kiểm thử tích hợp từ đầu đến cuối (Integration/API Test) bằng cách giả lập gửi request HTTP:
     * [AuthTest.php](./tests/Feature/AuthTest.php): Kiểm thử luồng đăng nhập, bắt lỗi thiếu thông tin.
+    * [AdminUserImportTest.php](./tests/Feature/AdminUserImportTest.php): Import CSV: trả đúng các trường giao diện đọc, băm từng phần trên hàng đợi `imports`, lỗi vai trò kèm số dòng, email trùng giữa chừng thì cả lượt thất bại.
     * [PasswordResetOtpStorageTest.php](./tests/Feature/PasswordResetOtpStorageTest.php): Gửi lại mã thay mã cũ, email duy nhất trong bảng mã, log lỗi CSDL không lộ dữ liệu, lệnh dọn mã hết hạn.
     * [AuthTokenCookieTest.php](./tests/Feature/AuthTokenCookieTest.php): Cookie HttpOnly, đăng xuất thu hồi token, token hết hạn, chặn request ghi từ trang khác.
     * [ExamSessionFlowTest.php](./tests/Feature/ExamSessionFlowTest.php): Kiểm thử quy trình thi SQL của sinh viên trong ca thi.

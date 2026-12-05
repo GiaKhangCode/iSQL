@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\StoreUserRequest;
 use App\Http\Requests\Admin\UpdateUserRequest;
 use App\Models\User;
+use App\Services\UserImportService;
 use App\Services\UserService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -101,7 +102,7 @@ class UserController extends Controller
         return response()->json(['message' => 'Student password reset successfully']);
     }
 
-    public function importCsv(Request $request): JsonResponse
+    public function importCsv(Request $request, UserImportService $imports): JsonResponse
     {
         $request->validate(['file' => ['required', 'file', 'max:5120']]);
         $uploadedFile = $request->file('file');
@@ -172,8 +173,16 @@ class UserController extends Controller
                     $seenEmails[$normalizedEmail] = true;
                 }
 
-                if ($validator->fails()) {
-                    $errors["row_{$line}"] = $validator->errors()->all();
+                $rowErrors = $validator->errors()->all();
+                // Vai trò phải tồn tại và người import phải được cấp nó: báo ngay, kèm số dòng.
+                if (! $validator->errors()->has('role')) {
+                    $roleError = $this->userService->importRoleError($row['role'] ?? null, $request->user());
+                    if ($roleError !== null) {
+                        $rowErrors[] = $roleError;
+                    }
+                }
+                if ($rowErrors !== []) {
+                    $errors["row_{$line}"] = $rowErrors;
                     continue;
                 }
                 $rows[] = $validator->validated();
@@ -189,18 +198,13 @@ class UserController extends Controller
             throw ValidationException::withMessages(['file' => ['The CSV file contains no user rows.']]);
         }
 
-        $users = $this->userService->importCsvRows($rows, $request->user());
+        // Tạo tài khoản (băm mật khẩu ~0,2 giây/dòng) chạy trên hàng đợi; giao diện hỏi tiến độ qua importStatus.
+        return response()->json($imports->start($rows, $request->user()), 202);
+    }
 
-        return response()->json([
-            'message' => 'Users imported successfully',
-            'imported_count' => count($users),
-            'users' => array_map(static fn (User $user) => [
-                'id' => $user->id,
-                'email' => $user->email,
-                'account_type' => $user->account_type,
-                'status' => $user->status,
-            ], $users),
-        ], 201);
+    public function importStatus(Request $request, string $importId, UserImportService $imports): JsonResponse
+    {
+        return response()->json($imports->status($importId, $request->user()));
     }
 
     public function destroy(string $id): JsonResponse
