@@ -3,6 +3,7 @@
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Schedule;
 use App\Mail\ResetPasswordOtpMail;
 
 Artisan::command('inspire', function () {
@@ -44,4 +45,8 @@ Artisan::command('auth:prune-reset-codes', function (\App\Services\UserService $
     $this->info("Đã xóa {$count} mã đặt lại mật khẩu hết hạn.");
 })->purpose('Xóa các mã đặt lại mật khẩu đã hết hạn');
 
-\Illuminate\Support\Facades\Schedule::command('auth:prune-reset-codes')->daily();
+Schedule::command('auth:prune-reset-codes')->daily();
+
+// Xóa token đăng nhập đã hết hạn quá 24 giờ (cần `php artisan schedule:run` chạy định kỳ; bản production
+// còn chạy lệnh này mỗi lần triển khai, xem service `migrate` trong docker/docker-compose.prod.yml).
+Schedule::command('sanctum:prune-expired --hours=24')->daily();

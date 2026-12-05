@@ -76,7 +76,8 @@ try {
   })()`);
   const api = (path, options = {}) => evaluate(`fetch(${JSON.stringify(path)}, {
     ...${JSON.stringify(options)},
-    headers: { 'Authorization': 'Bearer ' + localStorage.getItem('sql-practice:access-token'), 'Content-Type': 'application/json' }
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' }
   }).then(async r => ({ status: r.status, body: await r.json() }))`);
   const login = async (email, password, home) => {
     await navigate("/login");

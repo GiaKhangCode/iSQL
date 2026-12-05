@@ -53,7 +53,7 @@ Thư mục `app/` là nơi chứa hầu hết toàn bộ mã nguồn nghiệp v�
 * **Các thư mục con:**
   * **[Controllers/](./app/Http/Controllers)**: Bộ điều khiển nhận yêu cầu từ client, gọi các Service để xử lý và trả về JSON:
     * **Quy tắc cứng:** controller không gọi model hay `DB::` (chỉ type-hint model và dùng hằng). Test [tests/Unit/ControllerLayerTest.php](./tests/Unit/ControllerLayerTest.php) quét thư mục này và báo đỏ khi vi phạm; danh sách ngoại lệ `LEGACY` đang rỗng.
-    * [Auth/AuthController.php](./app/Http/Controllers/Auth/AuthController.php): Đăng nhập (kể cả tài khoản ca thi qua `ExamLoginService`), đăng ký sinh viên, đăng ký giảng viên, quên mật khẩu qua OTP, cấp Sanctum token.
+    * [Auth/AuthController.php](./app/Http/Controllers/Auth/AuthController.php): Đăng nhập (kể cả tài khoản ca thi qua `ExamLoginService`), đăng ký sinh viên, đăng ký giảng viên, quên mật khẩu qua OTP, đăng xuất (`/logout` thu hồi token thiết bị hiện tại, `/logout-all` thu hồi mọi phiên). Token Sanctum được đặt trong cookie HttpOnly `isql_token` qua `AuthTokenService`, không trả trong JSON.
     * [Auth/MyPermissionsController.php](./app/Http/Controllers/Auth/MyPermissionsController.php): `GET /api/auth/permissions`: quyền hiệu lực, các vai trò đang giữ (mỗi vai trò kèm quyền của nó, là một khu vực giao diện) và quyền gán riêng.
     * [Admin/UserController.php](./app/Http/Controllers/Admin/UserController.php): Quản trị viên quản lý danh sách user, kích hoạt/khóa tài khoản, duyệt giảng viên, loại tài khoản (`account_type`).
     * [Admin/AccessController.php](./app/Http/Controllers/Admin/AccessController.php): Quản trị vai trò, quyền và gán vai trò cho tài khoản (`/api/admin/access*`).
@@ -79,6 +79,7 @@ Thư mục `app/` là nơi chứa hầu hết toàn bộ mã nguồn nghiệp v�
     * [NotificationController.php](./app/Http/Controllers/NotificationController.php): Xem thông báo và đánh dấu tất cả là đã đọc.
   * **[Middleware/](./app/Http/Middleware)**: "Lớp lọc" trung gian giữa client và controller:
     * [CapabilityMiddleware.php](./app/Http/Middleware/CapabilityMiddleware.php): Alias `capability:<code>[,<code>]`, cho qua khi người dùng có **bất kỳ** mã quyền nào trong danh sách (các mã nằm ở `PermissionCatalog`). Phạm vi dữ liệu (lớp nào, bài của ai) do service quyết định, không phải middleware.
+    * [AuthenticateWithTokenCookie.php](./app/Http/Middleware/AuthenticateWithTokenCookie.php): Chạy đầu nhóm `api`. Có cookie `isql_token` mà chưa có header Bearer thì chép cookie thành `Authorization: Bearer`; request ghi (POST/PUT/PATCH/DELETE) dùng cookie phải có `Origin`/`Referer` thuộc `CORS_ALLOWED_ORIGINS` hoặc `APP_URL` (chống CSRF), ngược lại trả 403.
     * [EnsureActiveAccount.php](./app/Http/Middleware/EnsureActiveAccount.php): Chặn những tài khoản đang ở trạng thái `Pending` (chờ duyệt) hoặc `Inactive`.
     * *Tại sao cần:* Ngăn chặn request không hợp lệ ngay từ cửa sổ, bảo mật API mà không cần lặp lại code kiểm tra trong từng hàm Controller.
   * **[Requests/](./app/Http/Requests)**: Tầng xác thực dữ liệu đầu vào (Form Request Validation):
@@ -113,7 +114,7 @@ Thư mục `app/` là nơi chứa hầu hết toàn bộ mã nguồn nghiệp v�
   * **Người dùng & phân quyền:** [UserService.php](./app/Services/UserService.php) (tài khoản, đăng ký, duyệt giảng viên, loại tài khoản, mã OTP quên mật khẩu: lưu dạng băm, mỗi email một mã nhờ khóa duy nhất trên `password_reset_tokens.email`, ghi bằng `upsert`) và [Access/](./app/Services/Access): `AccessControlService` (`can`, `canAny`, quyền hiệu lực = hợp vai trò + quyền gán trực tiếp), `AccessRoleService` (CRUD vai trò), `AccessRoleAssigner` (gán vai trò khi tạo tài khoản), `PermissionCatalog` (danh mục mã quyền, suy khu vực giao diện), `StaffAccess` (nhân sự chấm/xem kết quả/coi thi).
   * **Lớp học & danh mục:** [ClassService.php](./app/Services/ClassService.php) (lớp, phân công giảng viên, điều kiện `class.teach`), `ClassRosterService` + `RosterImportParser` (danh sách sinh viên, import), `CatalogService` (môn học, học kỳ), `ExerciseTagService`.
   * **Bài toán & bài tập:** [ProblemService.php](./app/Services/ProblemService.php), `ProblemWorkspaceService` (workspace tự do và chạy/nộp truy vấn), [AssignmentService.php](./app/Services/AssignmentService.php), `DatabaseLibraryService`, `ContentSharingService`, `PreferenceService` (yêu thích).
-  * **Kỳ thi & coi thi:** `ExaminationService`, `ExamSessionService`, `ExamAdmissionService`, `ExamLoginService` (đăng nhập tài khoản ca thi, cookie trình duyệt), `ProctorAccessService` (quyền vào ca/phòng), `ProctorRoomService` (trạng thái phòng, mở khóa, thêm sinh viên), `ProctorNoticeService`.
+  * **Kỳ thi & coi thi:** `ExaminationService`, `ExamSessionService`, `ExamAdmissionService`, `ExamLoginService` (đăng nhập tài khoản ca thi, cookie trình duyệt, token hết hạn sau 8 giờ), `Auth/AuthTokenService` (cấp token có hạn `SANCTUM_EXPIRATION`, tạo/xóa cookie `isql_token`, thu hồi token), `ProctorAccessService` (quyền vào ca/phòng), `ProctorRoomService` (trạng thái phòng, mở khóa, thêm sinh viên), `ProctorNoticeService`.
   * **Làm bài & chấm:** `ActivityAttemptService` (nháp, vi phạm, kết thúc lượt), `ActivityAttemptGradingService` (chấm SQL/DDL/DML của lượt làm), `SubmissionQueueService`.
   * **Bài nộp:** `SubmissionAccessService` (ai xem/chấm), `SubmissionViewService` (dựng JSON, che điểm theo `Grading/ScoreVisibility`), `SubmissionQueryService`, `SubmissionGradingService` (chấm tay; bài thi công bố điểm khi giảng viên lưu điểm và kỳ thi bật công bố), `SubmissionAppealService` (phúc khảo), `SubmissionReviewService`, `StudentProfileService`, `RegradeAssignmentService`.
   * **Báo cáo & phụ trợ:** `StudentDashboardService`, `StatisticsService`, `AdminOverviewService`, `NotificationService`, `ActivityLogService`.
@@ -166,7 +167,7 @@ Thư mục `app/` là nơi chứa hầu hết toàn bộ mã nguồn nghiệp v�
 * **Tại sao cần có:** Thay vì viết "cứng" (hardcode) các thông số trong code, mọi thông số đều được đưa vào đây và lấy giá trị động từ file môi trường [.env](./.env).
 * **File quan trọng nhất đối với iSQL:**
   * [config/database.php](./config/database.php): **Cấu hình Dual-Database**. Khai báo kết nối `mysql` (chứa dữ liệu nghiệp vụ sinh viên, bài tập) và kết nối `sqlsrv` (kết nối sang SQL Server Sandbox với timeout 5 giây chống treo truy vấn).
-  * [config/auth.php](./config/auth.php): Khai báo cơ chế bảo mật (Sanctum / JWT).
+  * [config/auth.php](./config/auth.php) & [config/sanctum.php](./config/sanctum.php): Xác thực bằng Sanctum personal access token (không dùng JWT). Token hết hạn sau `SANCTUM_EXPIRATION` phút (mặc định 10080 = 7 ngày); `sanctum:prune-expired` dọn token hết hạn.
   * [config/queue.php](./config/queue.php): Cấu hình driver hàng đợi Redis.
 
 ---
@@ -255,6 +256,7 @@ Thư mục `app/` là nơi chứa hầu hết toàn bộ mã nguồn nghiệp v�
   * **[Feature/](./tests/Feature)**: Kiểm thử tích hợp từ đầu đến cuối (Integration/API Test) bằng cách giả lập gửi request HTTP:
     * [AuthTest.php](./tests/Feature/AuthTest.php): Kiểm thử luồng đăng nhập, bắt lỗi thiếu thông tin.
     * [PasswordResetOtpStorageTest.php](./tests/Feature/PasswordResetOtpStorageTest.php): Gửi lại mã thay mã cũ, email duy nhất trong bảng mã, log lỗi CSDL không lộ dữ liệu, lệnh dọn mã hết hạn.
+    * [AuthTokenCookieTest.php](./tests/Feature/AuthTokenCookieTest.php): Cookie HttpOnly, đăng xuất thu hồi token, token hết hạn, chặn request ghi từ trang khác.
     * [ExamSessionFlowTest.php](./tests/Feature/ExamSessionFlowTest.php): Kiểm thử quy trình thi SQL của sinh viên trong ca thi.
     * Mỗi service tách khỏi controller có file test đặc tả riêng (ví dụ `ActivityAttemptTest`, `ProctorRoomTest`, `SubmissionDetailTest`, `RegradeAssignmentTest`) và các file `*PermissionTest` chứng minh quyền không đọc `users.role`. Các trait dựng dữ liệu dùng chung nằm ở [tests/Concerns/](./tests/Concerns) (`AccountFixture`, `GradingFixtures`, `ProctorFixtures`, `UsesDefaultRolePermissions`). Test chạy trên DB dev thật với `DatabaseTransactions`.
     * [ProblemCrudTest.php](./tests/Feature/ProblemCrudTest.php): Kiểm thử CRUD ngân hàng câu hỏi.

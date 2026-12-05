@@ -50,7 +50,7 @@
 | **Backend Framework** | PHP 8.2 + Laravel 11 (API-Only) |
 | **Database Nghiệp vụ** | MySQL 8.0 |
 | **Database Sandbox** | SQL Server (Azure SQL / Docker `mcr.microsoft.com/mssql/server`) |
-| **Xác thực** | Laravel Sanctum hoặc `tymon/jwt-auth` (Stateless JWT Bearer Token) |
+| **Xác thực** | Laravel Sanctum personal access token, lưu trong cookie HttpOnly `isql_token` (bản cài đặt thực tế không dùng JWT) |
 | **Queue / Background Jobs** | Redis + Laravel Queue Worker (chấm bài bất đồng bộ) |
 | **Frontend** | React 18 + Vite + TypeScript (giữ nguyên, không sửa) |
 | **Containerization** | Docker + Docker Compose |

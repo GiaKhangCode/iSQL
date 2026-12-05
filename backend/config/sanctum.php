@@ -46,7 +46,9 @@ return [
     |
     */
 
-    'expiration' => null,
+    // Token đăng nhập hết hạn sau SANCTUM_EXPIRATION phút kể từ lúc tạo (mặc định 7 ngày; 0 = không hết hạn).
+    // Token ca thi còn có expires_at riêng (8 giờ). Token hết hạn được dọn bằng `sanctum:prune-expired`.
+    'expiration' => ((int) env('SANCTUM_EXPIRATION', 10080)) ?: null,
 
     /*
     |--------------------------------------------------------------------------

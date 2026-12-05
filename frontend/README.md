@@ -40,8 +40,8 @@ The project uses Vite's proxy feature (configured in `vite.config.ts`) to automa
 
 Unlike the initial mockup phase, this frontend is **fully integrated with the live FastAPI backend**.
 
-- **API Client (`src/shared/api/apiClient.ts`)**: Handles all HTTP requests, automatically attaching the JWT `Authorization` header if a user is logged in.
-- **Authentication (`src/features/auth/authService.ts`)**: Connects to the real backend login/registration endpoints. The JWT token is securely saved in `localStorage`.
+- **API Client (`src/shared/api/apiClient.ts`)**: Handles all HTTP requests with `credentials: "include"`. The login token lives in the HttpOnly cookie `isql_token` set by the backend, so the client never reads or attaches it.
+- **Authentication (`src/features/auth/authService.ts`)**: Connects to the real backend login/registration endpoints. Only the user profile is kept in `localStorage` (no token; any legacy token key is removed on load). `logout()` clears local state and calls `POST /api/auth/logout`, which revokes the token on the server.
 - **Student API (`src/features/student/studentApi.ts`)**: Handles fetching problems, submitting SQL queries for grading, and retrieving dashboard statistics.
 - **Teacher API (`src/shared/api/teacherService.ts`)**: Handles instructor-facing features like reviewing submissions, managing classes, and creating assignments.
 - **Admin API (`src/features/admin/adminService.ts`)**: Handles platform-wide management features.

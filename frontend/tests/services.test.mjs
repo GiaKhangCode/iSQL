@@ -3,6 +3,8 @@ import { build } from "esbuild";
 
 globalThis.window = { location: { origin: "http://localhost" } };
 const memory = new Map();
+// Token cũ còn sót trong localStorage phải bị xóa ngay khi nạp authService.
+memory.set("sql-practice:access-token", "legacy-token");
 globalThis.localStorage = {
   getItem: key => memory.get(key) ?? null,
   setItem: (key, value) => memory.set(key, value),
@@ -12,6 +14,8 @@ globalThis.localStorage = {
 const calls = [];
 let deferSessionCheck = false;
 let pendingSessionCheck = null;
+let deferLogout = false;
+let pendingLogoutCall = null;
 const futureUtc = new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 16).split("T");
 const pastUtc = new Date(Date.now() - 2 * 86400000).toISOString().slice(0, 16).split("T");
 const enrolled = {
@@ -39,7 +43,11 @@ globalThis.fetch = async (url, options = {}) => {
     headers: { get: () => "application/json" },
     json: async () => body,
   });
-  if (url === "/api/auth/login") return response({ access_token: "signed-token", user: { id: "teacher-1", name: "Teacher", initials: "T", email: "instructor@demo.local", role: "instructor" } });
+  if (url === "/api/auth/logout") {
+    if (deferLogout) return new Promise(resolve => { pendingLogoutCall = () => resolve(response(null, 204)); });
+    return response(null, 204);
+  }
+  if (url === "/api/auth/login") return response({ user: { id: "teacher-1", name: "Teacher", initials: "T", email: "instructor@demo.local", role: "instructor" } });
   if (url === "/api/auth/me") {
     if (deferSessionCheck) return new Promise((resolve, reject) => {
       pendingSessionCheck = { resolve: body => resolve(response(body)), reject };
@@ -70,13 +78,14 @@ const output = await build({
   bundle: true, write: false, format: "esm", platform: "node",
   define: { "import.meta.env": "{}" },
 });
-const { authService, studentApi, apiFetch, formatErrorMessage, readExamSessionMarkdown, examSessionBannerClass, examSessionBannerStyle, selectFeaturedExamSessions, TOKEN_KEY, SESSION_KEY } = await import(
+const { authService, studentApi, apiFetch, formatErrorMessage, readExamSessionMarkdown, examSessionBannerClass, examSessionBannerStyle, selectFeaturedExamSessions, LEGACY_TOKEN_KEY, SESSION_KEY } = await import(
   "data:text/javascript;base64," + Buffer.from(output.outputFiles[0].text).toString("base64")
 );
 
 const user = await authService.login("instructor@demo.local", "password123");
 assert.equal(user.role, "instructor");
-assert.equal(memory.get(TOKEN_KEY), "signed-token");
+assert.equal(memory.get(LEGACY_TOKEN_KEY), undefined, "legacy token is cleared and no token is stored");
+assert.equal(JSON.parse(memory.get(SESSION_KEY)).id, "teacher-1");
 const loginBody = JSON.parse(calls.find(call => call.url === "/api/auth/login").options.body);
 assert.equal(loginBody.email, "instructor@demo.local");
 assert.equal(loginBody.password, "password123");
@@ -141,15 +150,41 @@ assert.equal(selectFeaturedExamSessions(Array.from({ length: 8 }, (_, index) =>
 const markdown = "## Campus sprint\nSolve SQL problems.";
 assert.equal(await readExamSessionMarkdown({ name: "examSession.md", size: markdown.length, text: async () => markdown }), markdown);
 await assert.rejects(() => readExamSessionMarkdown({ name: "examSession.html", size: 4, text: async () => "bad" }), /Markdown/);
-assert.ok(calls.filter(call => call.url === "/api/student/assignments").every(call => call.options.headers.Authorization === "Bearer signed-token"));
+// Không còn header Authorization: cookie HttpOnly đi kèm nhờ credentials: "include".
+assert.ok(calls.filter(call => call.url.startsWith("/api/")).every(call => call.options.headers?.Authorization === undefined));
+assert.ok(calls.filter(call => call.url.startsWith("/api/")).every(call => call.options.credentials === "include"));
 assert.equal(calls.filter(call => call.url.startsWith("/api/assignments/")).length, 0);
 await assert.rejects(() => apiFetch("/api/failure"), /Specific server error/);
 assert.equal(
   formatErrorMessage('[{"loc":["body","sessions",0,"problems",0,"questionSelection","_autoRules"],"msg":"Input should be a valid list"}]'),
   "Ca thi > #1 > Bài toán > #1 > Cấu hình câu hỏi > Quy tắc tự động: Dữ liệu phải là danh sách"
 );
-authService.logout();
-assert.equal(memory.get(TOKEN_KEY), undefined);
+const logoutsBefore = calls.filter(call => call.url === "/api/auth/logout").length;
+await authService.logout();
+const logoutCalls = calls.filter(call => call.url === "/api/auth/logout");
+assert.equal(logoutCalls.length, logoutsBefore + 1, "logout asks the server to revoke the token");
+assert.equal(logoutCalls.at(-1).options.method, "POST");
+assert.equal(memory.get(SESSION_KEY), undefined);
+// Không nhớ phiên thì không hỏi máy chủ.
+const meCalls = calls.filter(call => call.url === "/api/auth/me").length;
+assert.equal(await authService.restoreSessionAsync(), null);
+assert.equal(calls.filter(call => call.url === "/api/auth/me").length, meCalls);
+
+// Đăng nhập chờ yêu cầu đăng xuất trước đó xong, để phản hồi đăng xuất không xóa mất cookie mới.
+await authService.login("instructor@demo.local", "password123");
+deferLogout = true;
+const slowLogout = authService.logout();
+const loginsBefore = calls.filter(call => call.url === "/api/auth/login").length;
+const relogin = authService.login("instructor@demo.local", "password123");
+await new Promise(resolve => setTimeout(resolve, 10));
+assert.equal(calls.filter(call => call.url === "/api/auth/login").length, loginsBefore, "login waits for the pending logout");
+pendingLogoutCall();
+await slowLogout;
+await relogin;
+assert.equal(calls.filter(call => call.url === "/api/auth/login").length, loginsBefore + 1);
+deferLogout = false;
+await authService.logout();
+assert.equal(memory.get(SESSION_KEY), undefined);
 deferSessionCheck = true;
 await authService.login("instructor@demo.local", "password123");
 const staleRestore = authService.restoreSessionAsync();
@@ -165,7 +200,6 @@ authService.logout();
 await authService.login("instructor@demo.local", "password123");
 pendingSessionCheck.reject(new Error("Old request failed"));
 assert.equal(await staleFailure, null);
-assert.equal(memory.get(TOKEN_KEY), "signed-token");
 assert.ok(memory.get(SESSION_KEY));
 deferSessionCheck = false;
 authService.logout();
