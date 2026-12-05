@@ -6,7 +6,7 @@ Một máy chủ Linux **x86_64** chạy Docker (SQL Server không chạy trên 
 | Thành phần | Vai trò |
 |---|---|
 | `web` | Caddy: phục vụ frontend đã build, chuyển `/api` cho PHP, tự xin chứng chỉ HTTPS |
-| `php`, `queue` | Cùng image chứa sẵn mã; `queue` chấm bài đã nộp |
+| `php`, `queue` | Cùng image chứa sẵn mã; `queue` chấm bài đã nộp và tạo tài khoản khi import CSV (hàng đợi `grading`, rồi `imports`) |
 | `migrate` | Chạy một lần mỗi lần triển khai: cập nhật bảng MySQL, tạo vai trò và quản trị viên đầu tiên |
 | `mysql`, `redis`, `mssql` | Dữ liệu; không mở cổng ra ngoài |
 | `mssql-init`, `mssql-watchdog` | Cô lập sandbox và hủy phiên SQL chạy quá lâu |
@@ -76,6 +76,7 @@ gunzip -c mysql-<ngày>.sql.gz | dc exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_
 - Máy dòng B của Azure tích điểm CPU: bật máy trước ít nhất 2 giờ.
 - Đăng nhập thử bằng một tài khoản thi, chạy một câu, nộp một bài và xem điểm.
 - `dc ps` thấy `queue` đang chạy.
+- Tránh import danh sách tài khoản lớn trong giờ thi: worker vẫn ưu tiên chấm bài, nhưng mỗi phần import chiếm worker vài giây.
 
 ## Giới hạn đã biết
 

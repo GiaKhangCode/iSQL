@@ -115,7 +115,7 @@ Lệnh này sẽ khởi tạo 9 containers:
 7. `isql_mssql_init`: chạy một lần rồi thoát, tạo database `sql_practice`, login và thủ tục cô lập sandbox (`docker/mssql/init-app-login.sql`).
 8. `isql_mssql_watchdog`: hủy phiên SQL của người dùng chạy quá lâu (`docker/mssql/watchdog.sql`).
 
-9. `isql_queue`: worker chấm bài đã nộp (hàng đợi `grading` trên Redis), dùng chung image với `isql_php`.
+9. `isql_queue`: worker chấm bài đã nộp (hàng đợi `grading` trên Redis) và tạo tài khoản khi import CSV (hàng đợi `imports`, chỉ chạy khi `grading` trống), dùng chung image với `isql_php`.
 
 **`vendor` nằm trong volume `isql_vendor`** (đọc qua ổ gắn từ Windows làm mỗi request mất vài giây). Container không dùng thư mục `backend/vendor` trên máy: luôn chạy composer bằng `docker exec isql_php composer ...`; sau khi kéo mã có `composer.lock` mới thì chạy `composer install` trong container rồi `docker restart isql_queue`. Thư mục trên máy (nếu có, cho IDE) không tự cập nhật theo. Lần dựng đầu tiên, `isql_queue` khởi động lại liên tục cho tới khi cài xong thư viện.
 
@@ -123,7 +123,15 @@ Lệnh này sẽ khởi tạo 9 containers:
 
 - Cần chạy `php artisan migrate` (cột `grading_status`, `grading_error` của `activity_attempts`).
 - Worker nạp code một lần: sửa code backend thì chạy `docker restart isql_queue`.
-- Chạy không dùng Docker: `php artisan queue:work redis --queue=grading --timeout=600`, đặt `REDIS_QUEUE_RETRY_AFTER=900`.
+- Chạy không dùng Docker: `php artisan queue:work redis --queue=grading,imports --timeout=600`, đặt `REDIS_QUEUE_RETRY_AFTER=900`.
+- Đổi lệnh worker trong `docker/docker-compose.yml` (ví dụ thêm hàng đợi) thì phải tạo lại container: `docker compose -f docker/docker-compose.yml up -d queue` (`docker restart` giữ lệnh cũ).
+
+**Import tài khoản từ CSV.** Băm mật khẩu tốn khoảng 0,2 giây mỗi dòng nên không làm trong request (1000 dòng vượt giới hạn 30 giây của PHP).
+
+- `POST /api/admin/users/import` kiểm tra cả file ngay (lỗi từng dòng, kể cả vai trò sai, trả 422 kèm `row_N`), rồi trả 202 kèm `id`.
+- `ImportUsersJob` trên hàng đợi `imports` băm từng phần 25 dòng, mỗi phần một job (job chấm bài được chen vào giữa); phần cuối tạo tất cả tài khoản trong một transaction, có lỗi thì không tạo ai.
+- `GET /api/admin/users/import/{id}` trả tiến độ `queued → running → saving → done | failed` (giữ 1 ngày trong cache, chỉ người import xem được). Giao diện hỏi lại mỗi giây.
+- Dữ liệu job chứa mật khẩu thô nên được mã hóa bằng `APP_KEY` khi nằm trong Redis.
 - Kết quả đáp án của câu DDL, DML, trigger được lưu 1 ngày trong cache và tự đổi khi sửa câu hỏi. Script dùng `GETDATE`, `NEWID`, `RAND`... không được lưu. Đổi cách chấm trong code thì tăng `REFERENCE_CACHE_VERSION`.
 - Lượt chấm lỗi hoặc bị kẹt: `php artisan grading:retry` (lỗi nằm ở cột `grading_error`).
 - Mỗi lúc chỉ **một** lượt chạy SQL trong sandbox (khóa chung `SandboxLock`), để các lượt không khóa lẫn nhau và bị chấm sai. Không đủ chỗ trong `SQLSRV_LOCK_WAIT` giây (mặc định 20) thì trả 503.
@@ -285,7 +293,7 @@ Một **vai trò** là tập các mã quyền (`practice.solve`, `problem.create
 ## 📡 Danh Mục API Endpoints Chính
 
 - `/api/auth/*`: Đăng nhập, quên mật khẩu qua OTP email, thông tin cá nhân (`/me`), quyền hiệu lực, vai trò (khu vực) và quyền gán riêng (`/permissions`).
-- `/api/admin/users/*`: Quản lý người dùng, nhập danh sách qua CSV, đặt lại mật khẩu sinh viên.
+- `/api/admin/users/*`: Quản lý người dùng, nhập danh sách qua CSV (chạy nền, xem mục Import tài khoản ở trên), đặt lại mật khẩu sinh viên.
 - `/api/admin/classes/*`, `/api/admin/courses`, `/api/admin/terms`: Lớp học, phân công giảng viên, danh sách sinh viên, danh mục môn học và học kỳ.
 - `/api/admin/overview/*` & `/api/admin/sandbox`: Tổng quan hệ thống và dọn schema bài làm.
 - `/api/admin/access*`: Quản trị vai trò, quyền và gán vai trò cho tài khoản.
