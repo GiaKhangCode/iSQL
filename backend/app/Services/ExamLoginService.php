@@ -8,6 +8,7 @@ use App\Models\ExamAccessState;
 use App\Models\ExamAdmission;
 use App\Models\ExamBrowserSession;
 use App\Models\User;
+use App\Services\Auth\AuthTokenService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
@@ -27,8 +28,10 @@ class ExamLoginService
     private const COOKIE_MINUTES = 480;
     private const BAD_CREDENTIALS = 'Sai tài khoản hoặc mật khẩu ca thi.';
 
-    public function __construct(protected readonly ExamAdmissionService $examAdmissionService)
-    {
+    public function __construct(
+        protected readonly ExamAdmissionService $examAdmissionService,
+        protected readonly AuthTokenService $tokens,
+    ) {
     }
 
     /** Chữ thường, I/l/1 coi như "l", O/o/0 coi như "0": để gõ nhầm các ký tự dễ lẫn vẫn vào được. */
@@ -100,7 +103,7 @@ class ExamLoginService
     /**
      * Kiểm tra mật khẩu, tình trạng sinh viên và ca thi, gắn trình duyệt và cấp token.
      *
-     * @return array{body: array, cookies: array<string, string>} nội dung phản hồi và các cookie cần đặt
+     * @return array{body: array, token: string, cookies: array<string, string>} nội dung phản hồi, token và các cookie cần đặt
      */
     public function loginWithAdmission(Request $request, ExamAdmission $row, string $password): array
     {
@@ -166,7 +169,8 @@ class ExamLoginService
         }
 
         $tokenName = "exam:{$activity->id}:{$browser->id}:{$row->id}:{$row->generation}";
-        $accessToken = $student->createToken($tokenName)->plainTextToken;
+        // Token ca thi hết hạn cùng lúc với cookie ca thi.
+        $accessToken = $this->tokens->issue($student, $tokenName, $now->copy()->addMinutes(self::COOKIE_MINUTES));
 
         $userPayload = array_merge($student->toAuthArray(), [
             'examSessionId'   => (string) $activity->id,
@@ -175,11 +179,11 @@ class ExamLoginService
 
         return [
             'body' => [
-                'access_token' => $accessToken,
-                'token_type'   => 'bearer',
-                'user'         => $userPayload,
-                'locked'       => $locked,
+                'user'   => $userPayload,
+                'locked' => $locked,
             ],
+            // Không nằm trong body: toResponse() đặt vào cookie HttpOnly.
+            'token' => $accessToken,
             'cookies' => [
                 ExamAdmissionService::COOKIE_NAME => $this->examAdmissionService->buildAdmissionCookieValue($student, $activity, $row),
                 self::BROWSER_COOKIE              => $this->buildBrowserCookieValue($browser->id, $row->id),
@@ -187,7 +191,12 @@ class ExamLoginService
         ];
     }
 
-    /** Dựng phản hồi JSON từ kết quả đăng nhập, kèm các cookie (HttpOnly, SameSite=Lax, Secure theo SESSION_SECURE_COOKIE, 8 giờ). */
+    /**
+     * Dựng phản hồi JSON từ kết quả đăng nhập, kèm các cookie (HttpOnly, SameSite=Lax, Secure theo SESSION_SECURE_COOKIE,
+     * 8 giờ): cookie ca thi, mã trình duyệt và token đăng nhập.
+     *
+     * @param  array{body: array, token: string, cookies: array<string, string>}  $login
+     */
     public function toResponse(array $login): JsonResponse
     {
         $response = response()->json($login['body']);
@@ -195,7 +204,7 @@ class ExamLoginService
             $response->withCookie(cookie($name, $value, self::COOKIE_MINUTES, '/', null, (bool) config('session.secure'), true, false, 'Lax'));
         }
 
-        return $response;
+        return $response->withCookie($this->tokens->cookie($login['token'], self::COOKIE_MINUTES));
     }
 
     /**

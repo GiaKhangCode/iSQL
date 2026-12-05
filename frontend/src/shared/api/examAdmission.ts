@@ -1,5 +1,4 @@
 import {apiFetch} from "@/shared/api/apiClient";
-import {storage} from "@/shared/api/storage";
 
 export type ExamCredential = {id:string|null;studentId:string;student:string;email:string;username:string|null;status:"not_issued"|"issued"|"claimed"|"revoked";generation:number;claimedAt:string|null};
 const path=(exam:string,session:string)=>`/api/examinations/${encodeURIComponent(exam)}/sessions/${encodeURIComponent(session)}/credentials`;
@@ -10,8 +9,8 @@ export const examAdmission = {
   manage:(exam:string,session:string,id:string,action:"revoke"|"reissue"|"transfer",reason:string)=>apiFetch<string|{ok:boolean}>(`${path(exam,session)}/${encodeURIComponent(id)}`,{method:"POST",body:JSON.stringify({action,reason})}),
   unlock:(activity:string,username:string,password:string)=>apiFetch<{admissionUnlocked:boolean;serverTime:string}>(`/api/exam-admission/${encodeURIComponent(activity)}/unlock`,{method:"POST",body:JSON.stringify({username,password})}),
   async exportClass(exam:string,session:string,classId:string|null,reissue:boolean){
-    const token=storage.get("sql-practice:access-token");
-    const response=await fetch(`${import.meta.env.VITE_API_URL||""}${path(exam,session)}-export`,{method:"POST",credentials:"include",headers:{"Content-Type":"application/json",...(token?{Authorization:`Bearer ${token}`}:{})},body:JSON.stringify({classId,reissue})});
+    // Cookie đăng nhập (HttpOnly) đi kèm nhờ credentials: "include".
+    const response=await fetch(`${import.meta.env.VITE_API_URL||""}${path(exam,session)}-export`,{method:"POST",credentials:"include",headers:{"Content-Type":"application/json"},body:JSON.stringify({classId,reissue})});
     if(!response.ok){const data=await response.json().catch(()=>null);throw new Error(data?.detail||"Không thể xuất tài khoản thi.");}
     const blob=await response.blob();const filename=/filename="([^"]+)"/.exec(response.headers.get("Content-Disposition")||"")?.[1]||"tai-khoan-thi";
     const url=URL.createObjectURL(blob);const anchor=document.createElement("a");anchor.href=url;anchor.download=filename;anchor.click();window.setTimeout(()=>URL.revokeObjectURL(url),1000);

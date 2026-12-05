@@ -9,7 +9,6 @@ import { questionFullText } from "@/shared/lib/workspace/questionLabel";
 import { catalogOf, type QuestionOption } from "@/features/teacher/builder/BuilderProblemSettings";
 import { selectedQuestions } from "@/features/teacher/builder/BuilderSelectedQuestions";
 import { apiFetch } from "@/shared/api/apiClient";
-import { storage } from "@/shared/api/storage";
 import { notify } from "@/shared/ui/notify";
 
 interface ExaminationPublishModalProps {
@@ -203,11 +202,9 @@ export function ExaminationPublishModal({
     if (!examinationId) return;
     try {
       setExportingZip(true);
-      const token = storage.get("sql-practice:access-token");
-      const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
       const baseUrl = import.meta.env.VITE_API_URL || "";
+      // Cookie đăng nhập (HttpOnly) đi kèm nhờ credentials: "include".
       const res = await fetch(`${baseUrl}/api/examinations/${encodeURIComponent(examinationId)}/accounts-zip`, {
-        headers,
         credentials: "include",
       });
       if (!res.ok) {

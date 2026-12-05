@@ -1,4 +1,3 @@
-import { storage } from "@/shared/api/storage";
 
 export class ApiError extends Error {
   constructor(message: string, public status: number, public data?: any) {
@@ -127,16 +126,11 @@ export function formatErrorMessage(data: any): string {
 }
 
 export async function apiFetch<T = any>(endpoint: string, options: RequestInit = {}): Promise<T> {
-  const token = storage.get("sql-practice:access-token");
-  
+  // Không gắn header Authorization: token nằm trong cookie HttpOnly, gửi kèm nhờ credentials: "include".
   const headers: Record<string, string> = {
     ...(options.body instanceof FormData ? {} : { "Content-Type": "application/json" }),
     ...((options.headers as any) || {}),
   };
-
-  if (token) {
-    headers["Authorization"] = `Bearer ${token}`;
-  }
 
   const baseUrl = import.meta.env.VITE_API_URL || "";
   const fullUrl = endpoint.startsWith("http") ? endpoint : `${baseUrl}${endpoint}`;

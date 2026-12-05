@@ -284,7 +284,14 @@ Một **vai trò** là tập các mã quyền (`practice.solve`, `problem.create
 
 ## 📡 Danh Mục API Endpoints Chính
 
-- `/api/auth/*`: Đăng nhập, quên mật khẩu qua OTP email, thông tin cá nhân (`/me`), quyền hiệu lực, vai trò (khu vực) và quyền gán riêng (`/permissions`).
+- `/api/auth/*`: Đăng nhập, đăng xuất (`/logout`, `/logout-all`), quên mật khẩu qua OTP email, thông tin cá nhân (`/me`), quyền hiệu lực, vai trò (khu vực) và quyền gán riêng (`/permissions`).
+
+> 🔐 **Token đăng nhập:** `POST /api/auth/login` (và đăng nhập tài khoản thi) không trả token trong JSON mà đặt cookie
+> `isql_token` (HttpOnly, SameSite=Lax, path `/api`, Secure theo `SESSION_SECURE_COOKIE`), nên JavaScript không đọc được.
+> Trình duyệt tự gửi cookie khi gọi `/api` cùng origin; request thay đổi dữ liệu dùng cookie phải có `Origin`/`Referer`
+> nằm trong `CORS_ALLOWED_ORIGINS` hoặc `APP_URL`. Token hết hạn sau `SANCTUM_EXPIRATION` phút (mặc định 7 ngày; tài khoản
+> thi 8 giờ). `POST /api/auth/logout` thu hồi token của thiết bị hiện tại và xóa cookie. Công cụ như Postman có thể dùng
+> cookie jar, hoặc gửi `Authorization: Bearer <token>` như trước.
 - `/api/admin/users/*`: Quản lý người dùng, nhập danh sách qua CSV, đặt lại mật khẩu sinh viên.
 - `/api/admin/classes/*`, `/api/admin/courses`, `/api/admin/terms`: Lớp học, phân công giảng viên, danh sách sinh viên, danh mục môn học và học kỳ.
 - `/api/admin/overview/*` & `/api/admin/sandbox`: Tổng quan hệ thống và dọn schema bài làm.

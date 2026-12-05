@@ -57,11 +57,9 @@ class AuthTest extends TestCase
         ]);
 
         $response->assertStatus(200)
-                 ->assertJsonStructure([
-                     'access_token',
-                     'token_type',
-                     'user',
-                 ]);
+                 ->assertJsonStructure(['user'])
+                 ->assertJsonMissingPath('access_token');
+        $this->assertNotEmpty($response->authToken());
     }
 
     public function test_login_fails_with_invalid_password(): void

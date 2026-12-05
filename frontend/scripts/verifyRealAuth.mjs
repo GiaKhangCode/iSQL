@@ -93,7 +93,7 @@ try {
     await waitFor("document.documentElement.dataset.theme === 'dark'", "dark theme");
     await evaluate("document.querySelector('.account-trigger').click()");
   }
-  const afterLogin = await evaluate("({path: location.pathname, role: JSON.parse(localStorage.getItem('sql-practice:session:v1') || 'null')?.role, hasToken: !!localStorage.getItem('sql-practice:access-token'), scrollWidth: document.documentElement.scrollWidth, innerWidth})");
+  const afterLogin = await evaluate("({path: location.pathname, role: JSON.parse(localStorage.getItem('sql-practice:session:v1') || 'null')?.role, tokenReadableByJs: !!localStorage.getItem('sql-practice:access-token') || document.cookie.includes('isql_token'), scrollWidth: document.documentElement.scrollWidth, innerWidth})");
   const screenshot = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: false });
   await writeFile(output, Buffer.from(screenshot.data, "base64"));
 
@@ -131,7 +131,7 @@ try {
   await waitFor("!!document.querySelector('#role-account-menu')", "account menu");
   await evaluate("[...document.querySelectorAll('#role-account-menu button')].find(button => button.textContent.includes('Log out')).click()");
   await waitFor("location.pathname === '/login'", "logout redirect");
-  const afterLogout = await evaluate("({path: location.pathname, hasToken: !!localStorage.getItem('sql-practice:access-token'), hasSession: !!localStorage.getItem('sql-practice:session:v1')})");
+  const afterLogout = await evaluate("({path: location.pathname, tokenReadableByJs: !!localStorage.getItem('sql-practice:access-token') || document.cookie.includes('isql_token'), hasSession: !!localStorage.getItem('sql-practice:session:v1')})");
   await send("Page.navigate", { url: `http://localhost:5173${account.home}` });
   await waitFor("location.pathname === '/login'", "protected route after logout");
   process.stdout.write(JSON.stringify({ role, theme, afterLogin, restored, guarded, afterLogout, failures, screenshot: output, pages }, null, 2) + "\n");
