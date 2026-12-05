@@ -107,7 +107,7 @@ export function ActivityResultsPage() {
   }
 
   return (
-    <section className="teacher-page teacher-activity-submissions compact-tables-page compact-teacher-results grading-page">
+    <section className="teacher-page teacher-activity-submissions compact-teacher-results grading-page">
       <h1 className="sr-only">{activity.title}</h1>
       <div className="teacher-list-detail-layout teacher-filter-layout">
         <div className="teacher-list-detail-main">

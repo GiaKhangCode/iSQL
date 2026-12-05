@@ -95,7 +95,10 @@ export function ProctorPage() {
   return (
     <>
       <RoleHeader />
-      <ProctorRoomsView />
+      {/* Cùng khung với TeacherShell: CSS bảng danh sách chỉ có thanh cuộn khi main bị giới hạn chiều cao. */}
+      <main id="main-content" className="teacher-main">
+        <div className="route-content"><ProctorRoomsView /></div>
+      </main>
     </>
   );
 }
