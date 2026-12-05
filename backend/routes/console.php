@@ -40,6 +40,13 @@ Artisan::command('grading:retry {--older-than=15 : Số phút chờ trước khi
     $this->info("Đã đưa lại {$count} lượt vào hàng đợi chấm.");
 })->purpose('Chấm lại các lượt chấm lỗi hoặc bị kẹt');
 
+Artisan::command('auth:prune-reset-codes', function (\App\Services\UserService $users) {
+    $count = $users->pruneExpiredPasswordResetOtps();
+    $this->info("Đã xóa {$count} mã đặt lại mật khẩu hết hạn.");
+})->purpose('Xóa các mã đặt lại mật khẩu đã hết hạn');
+
+Schedule::command('auth:prune-reset-codes')->daily();
+
 // Xóa token đăng nhập đã hết hạn quá 24 giờ (cần `php artisan schedule:run` chạy định kỳ; bản production
 // còn chạy lệnh này mỗi lần triển khai, xem service `migrate` trong docker/docker-compose.prod.yml).
 Schedule::command('sanctum:prune-expired --hours=24')->daily();

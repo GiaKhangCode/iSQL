@@ -111,7 +111,7 @@ Thư mục `app/` là nơi chứa hầu hết toàn bộ mã nguồn nghiệp v�
 * **Vai trò:** Tầng xử lý logic nghiệp vụ cốt lõi (Business Logic Layer) theo chuẩn **Service Pattern**.
 * **Tại sao cần có:** Tách toàn bộ logic nghiệp vụ và giao dịch database ra khỏi Controller ("Thin Controller"). Controller chỉ làm nhiệm vụ nhận request và trả JSON, còn Service chịu trách nhiệm xử lý logic, transaction và tái sử dụng ở nhiều nơi.
 * **Các Service nghiệp vụ (Domain Services):** mỗi controller chỉ gọi service; service giữ truy vấn và `DB::transaction`.
-  * **Người dùng & phân quyền:** [UserService.php](./app/Services/UserService.php) (tài khoản, đăng ký, duyệt giảng viên, loại tài khoản) và [Access/](./app/Services/Access): `AccessControlService` (`can`, `canAny`, quyền hiệu lực = hợp vai trò + quyền gán trực tiếp), `AccessRoleService` (CRUD vai trò), `AccessRoleAssigner` (gán vai trò khi tạo tài khoản), `PermissionCatalog` (danh mục mã quyền, suy khu vực giao diện), `StaffAccess` (nhân sự chấm/xem kết quả/coi thi).
+  * **Người dùng & phân quyền:** [UserService.php](./app/Services/UserService.php) (tài khoản, đăng ký, duyệt giảng viên, loại tài khoản, mã OTP quên mật khẩu: lưu dạng băm, mỗi email một mã nhờ khóa duy nhất trên `password_reset_tokens.email`, ghi bằng `upsert`) và [Access/](./app/Services/Access): `AccessControlService` (`can`, `canAny`, quyền hiệu lực = hợp vai trò + quyền gán trực tiếp), `AccessRoleService` (CRUD vai trò), `AccessRoleAssigner` (gán vai trò khi tạo tài khoản), `PermissionCatalog` (danh mục mã quyền, suy khu vực giao diện), `StaffAccess` (nhân sự chấm/xem kết quả/coi thi).
   * **Lớp học & danh mục:** [ClassService.php](./app/Services/ClassService.php) (lớp, phân công giảng viên, điều kiện `class.teach`), `ClassRosterService` + `RosterImportParser` (danh sách sinh viên, import), `CatalogService` (môn học, học kỳ), `ExerciseTagService`.
   * **Bài toán & bài tập:** [ProblemService.php](./app/Services/ProblemService.php), `ProblemWorkspaceService` (workspace tự do và chạy/nộp truy vấn), [AssignmentService.php](./app/Services/AssignmentService.php), `DatabaseLibraryService`, `ContentSharingService`, `PreferenceService` (yêu thích).
   * **Kỳ thi & coi thi:** `ExaminationService`, `ExamSessionService`, `ExamAdmissionService`, `ExamLoginService` (đăng nhập tài khoản ca thi, cookie trình duyệt, token hết hạn sau 8 giờ), `Auth/AuthTokenService` (cấp token có hạn `SANCTUM_EXPIRATION`, tạo/xóa cookie `isql_token`, thu hồi token), `ProctorAccessService` (quyền vào ca/phòng), `ProctorRoomService` (trạng thái phòng, mở khóa, thêm sinh viên), `ProctorNoticeService`.
@@ -234,7 +234,7 @@ Thư mục `app/` là nơi chứa hầu hết toàn bộ mã nguồn nghiệp v�
   * [routes/submissions.php](./routes/submissions.php): `/api/submissions/*`.
   * [routes/notifications.php](./routes/notifications.php): `/api/notifications/*`.
   * [routes/web.php](./routes/web.php): Route giao diện web mặc định.
-  * [routes/console.php](./routes/console.php): Định nghĩa các lệnh console closure.
+  * [routes/console.php](./routes/console.php): Định nghĩa các lệnh console closure và lịch chạy: `grading:retry`, `mail:test`, `auth:prune-reset-codes` (xóa mã đặt lại mật khẩu hết hạn, chạy hằng ngày; production chạy sau mỗi `migrate` vì không có `schedule:run`).
 
 ---
 
@@ -255,6 +255,7 @@ Thư mục `app/` là nơi chứa hầu hết toàn bộ mã nguồn nghiệp v�
 * **Các thư mục con:**
   * **[Feature/](./tests/Feature)**: Kiểm thử tích hợp từ đầu đến cuối (Integration/API Test) bằng cách giả lập gửi request HTTP:
     * [AuthTest.php](./tests/Feature/AuthTest.php): Kiểm thử luồng đăng nhập, bắt lỗi thiếu thông tin.
+    * [PasswordResetOtpStorageTest.php](./tests/Feature/PasswordResetOtpStorageTest.php): Gửi lại mã thay mã cũ, email duy nhất trong bảng mã, log lỗi CSDL không lộ dữ liệu, lệnh dọn mã hết hạn.
     * [AuthTokenCookieTest.php](./tests/Feature/AuthTokenCookieTest.php): Cookie HttpOnly, đăng xuất thu hồi token, token hết hạn, chặn request ghi từ trang khác.
     * [ExamSessionFlowTest.php](./tests/Feature/ExamSessionFlowTest.php): Kiểm thử quy trình thi SQL của sinh viên trong ca thi.
     * Mỗi service tách khỏi controller có file test đặc tả riêng (ví dụ `ActivityAttemptTest`, `ProctorRoomTest`, `SubmissionDetailTest`, `RegradeAssignmentTest`) và các file `*PermissionTest` chứng minh quyền không đọc `users.role`. Các trait dựng dữ liệu dùng chung nằm ở [tests/Concerns/](./tests/Concerns) (`AccountFixture`, `GradingFixtures`, `ProctorFixtures`, `UsesDefaultRolePermissions`). Test chạy trên DB dev thật với `DatabaseTransactions`.

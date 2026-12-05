@@ -65,17 +65,18 @@ class UserService
         $otp = (string) random_int(100000, 999999);
         $hash = Hash::make($otp);
 
+        // Email là khóa duy nhất: mã mới ghi đè mã cũ bằng một câu upsert, nên nhiều yêu cầu cùng lúc
+        // (hai tab, bấm lại khi mạng chậm) không chèn trùng. Gặp deadlock hiếm hoi thì thử lại tối đa 3 lần.
         DB::transaction(function () use ($email, $hash) {
-            DB::table('password_reset_tokens')->where('email', $email)->delete();
-
-            DB::table('password_reset_tokens')->insert([
+            $now = Carbon::now();
+            DB::table('password_reset_tokens')->upsert([
                 'email'      => $email,
                 'token'      => $hash,
                 'attempts'   => 0,
-                'created_at' => Carbon::now(),
-                'expires_at' => Carbon::now()->addMinutes(self::OTP_MINUTES),
-            ]);
-        });
+                'created_at' => $now,
+                'expires_at' => $now->copy()->addMinutes(self::OTP_MINUTES),
+            ], ['email'], ['token', 'attempts', 'created_at', 'expires_at']);
+        }, 3);
 
         if (!$user) {
             return;
@@ -120,6 +121,14 @@ class UserService
         abort_if(Carbon::parse($record->expires_at)->isPast(), 400, 'Mã xác thực đã hết hạn. Vui lòng yêu cầu mã mới.');
 
         return true;
+    }
+
+    /**
+     * Xóa các mã đã hết hạn (kể cả mã tạo cho email không có tài khoản). Trả về số mã đã xóa.
+     */
+    public function pruneExpiredPasswordResetOtps(): int
+    {
+        return DB::table('password_reset_tokens')->where('expires_at', '<', Carbon::now())->delete();
     }
 
     /** Đổi mật khẩu bằng mã: mã dùng một lần, mọi phiên đăng nhập cũ bị thu hồi. */
