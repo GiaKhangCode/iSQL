@@ -918,7 +918,7 @@
 .teacher-rich-text-field.has-spacing-menu { position:relative; z-index:6; overflow:visible; }
 .teacher-rich-text-field.has-spacing-menu .teacher-markdown-toolbar-inline { border-radius:var(--radius-md) var(--radius-md) 0 0; }
 
-.compact-teacher-exam-sessions .teacher-filter-side > .teacher-list-detail-panel { display:flex; flex-direction:column; overflow:visible; padding:14px; }
+.compact-teacher-exam-sessions .teacher-filter-side > .teacher-list-detail-panel { display:flex; flex-direction:column; overflow-y:auto; padding:14px; }
 .compact-teacher-exam-sessions .teacher-list-detail-panel > .muted { font-size:11px; line-height:1.4; margin:4px 0; overflow-wrap:anywhere; }
 .compact-teacher-exam-sessions .teacher-list-detail-facts { margin:10px 0; }
 .compact-teacher-exam-sessions .teacher-list-detail-facts > div { min-height:28px; padding:6px 0; font-size:11px; }
