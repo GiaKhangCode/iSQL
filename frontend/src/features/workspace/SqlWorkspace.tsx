@@ -45,6 +45,7 @@ import { useWorkspaceContextTitle } from "@/features/workspace/useWorkspaceConte
 import { useWorkspaceExam, WorkspaceExamFinishButton } from "@/features/workspace/components/WorkspaceExamContext";
 import { notify } from "@/shared/ui/notify";
 import { WorkspaceOutputPanel } from "@/features/workspace/components/WorkspaceOutputPanel";
+import { WorkspaceTourButton } from "@/features/workspace/components/WorkspaceTour";
 import { WorkspacePaneTitle, WorkspaceTitleProvider, useWorkspaceTitle } from "@/features/workspace/components/WorkspaceTitle";
 import { ArrowLeft } from "lucide-react";
 import { WorkspaceRunActions, WorkspaceRunSlotProvider, useWorkspaceRunSlot } from "@/features/workspace/components/WorkspaceRunSlot";
@@ -457,7 +458,7 @@ export function SqlWorkspace({ problem, selectedSolutionId, onSolutionChange, on
         workspaceProblemNavigation={<ProblemQuestionNavigation header part="SQL" questions={checks} selectedId={question?.id} onChange={setSelectedQuestionId} disabled={busy || submissionBusy} />}
         onWorkspaceExit={!exam?.enabled ? () => { if (!(busy || !historyLoaded)) setConfirmExit(true); } : undefined}
         workspaceExit={!exam?.enabled ? <button type="button" className="button workspace-exit-button" title={tr("Submit your current work before leaving the workspace.")} disabled={busy || !historyLoaded} onClick={() => setConfirmExit(true)}><ArrowLeft size={15} aria-hidden="true" /><TranslatedText>{tr("Exit")}</TranslatedText></button> : undefined}
-        workspaceActions={<><WorkspaceNavigation parts={["SQL"]} active="SQL" onChange={() => {}} questionGroups={{SQL:checks}} selectedQuestionIds={{SQL:question?.id}} onQuestionChange={(_,id)=>setSelectedQuestionId(id)} isQuestionDone={(_,id)=>Boolean(answers[id]?.trim() || attempts.some(a=>a.result?.questionId===id))} disabled={busy || submissionBusy} /><div className="workspace-run-slot" ref={setOwnRunSlot} /><WorkspaceHeaderStatus submissionsUsed={submissionsUsed} maxSubmissions={maxSubmissions} /><WorkspaceExamFinishButton />{!exam?.enabled && <GlidingTooltipGroup label={tr("Workspace actions")} role="group" multiline className="workspace-action-tooltips">
+        workspaceActions={<><WorkspaceNavigation parts={["SQL"]} active="SQL" onChange={() => {}} questionGroups={{SQL:checks}} selectedQuestionIds={{SQL:question?.id}} onQuestionChange={(_,id)=>setSelectedQuestionId(id)} isQuestionDone={(_,id)=>Boolean(answers[id]?.trim() || attempts.some(a=>a.result?.questionId===id))} disabled={busy || submissionBusy} /><div className="workspace-run-slot" ref={setOwnRunSlot} /><WorkspaceHeaderStatus submissionsUsed={submissionsUsed} maxSubmissions={maxSubmissions} />{!exam?.enabled && <WorkspaceTourButton />}<WorkspaceExamFinishButton />{!exam?.enabled && <GlidingTooltipGroup label={tr("Workspace actions")} role="group" multiline className="workspace-action-tooltips">
           {!setupScripts && !exam?.enabled && (<button
                   className="button primary workspace-submit-current"
                   data-tooltip={tr(reviewMode ? "Continue editing your submitted scripts. Submit again to update your work." : "Submit all DQL answers for grading.")}
