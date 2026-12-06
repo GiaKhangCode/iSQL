@@ -46,7 +46,13 @@ export function WorkspaceNavigation({
     }
   }, [selectedId, dropdownOpen]);
 
-  useEffect(() => { setDropdownOpen(false); }, [active, selectedId, disabled, questions.length]);
+  const openAfterSwitch = useRef(false);
+  useEffect(() => {
+    const reopen = openAfterSwitch.current && !disabled && questions.length > 1;
+    openAfterSwitch.current = false;
+    if (reopen) setCursor(currentIndex);
+    setDropdownOpen(reopen);
+  }, [active, selectedId, disabled, questions.length]);
 
   useLayoutEffect(() => {
     if (!shown) return;
@@ -103,54 +109,46 @@ export function WorkspaceNavigation({
         const isActive = active === part;
         const group = questionGroups?.[part] || [];
         const index = Math.max(0, group.findIndex(q => q.id === selectedQuestionIds?.[part]));
+        // Nút của dạng bài đang mở kiêm luôn nút mở danh sách câu (khi dạng bài có từ 2 câu).
+        const picker = isActive && group.length > 1;
+        const done = isActive && group.length > 0 && Boolean(isQuestionDone?.(part, group[index].id));
         return (
           <div key={part} className="workspace-tab-group">
-            <button type="button" aria-current={isActive ? "page" : undefined}
-              className={`workspace-stage-tab ${isActive ? "active" : ""}`}
-              onClick={() => onChange(part)} aria-controls={`workspace-stage-${part}`}
-              data-tooltip={tr(WORKSPACE_PART_TOOLTIPS[part])}>
+            <button type="button" ref={isActive ? trigger : undefined} aria-current={isActive ? "page" : undefined}
+              className={`workspace-stage-tab ${isActive ? "active" : ""} ${done ? "done" : ""}`}
+              aria-controls={`workspace-stage-${part}`}
+              role={picker ? "combobox" : undefined}
+              aria-haspopup={picker ? "listbox" : undefined}
+              aria-expanded={picker ? shown : undefined}
+              aria-activedescendant={picker && shown ? `${menuId}-${cursor}` : undefined}
+              aria-label={isActive && group.length ? `${WORKSPACE_PART_LABELS[part]} · ${questionLabel(index)}${done ? ` · ${tr("Done")}` : ""}` : undefined}
+              data-tooltip={tr(WORKSPACE_PART_TOOLTIPS[part])}
+              onBlur={() => { if (picker) setDropdownOpen(false); }}
+              onClick={() => {
+                if (isActive) {
+                  if (picker && !disabled) { setCursor(index); setDropdownOpen(open => !open); }
+                  return;
+                }
+                // Sang dạng bài khác thì mở luôn danh sách câu của dạng đó.
+                openAfterSwitch.current = group.length > 1;
+                onChange(part);
+              }}
+              onKeyDown={event => {
+                if (!picker) return;
+                if (event.key === "Escape" || event.key === "Tab") { setDropdownOpen(false); return; }
+                if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
+                  event.preventDefault();
+                  setCursor(event.key === "Home" ? 0 : event.key === "End" ? group.length - 1 : shown ? (cursor + (event.key === "ArrowDown" ? 1 : -1) + group.length) % group.length : index);
+                  setDropdownOpen(true);
+                } else if (shown && (event.key === "Enter" || event.key === " ")) {
+                  event.preventDefault();
+                  choose(group[cursor].id);
+                }
+              }}>
               <b><TranslatedText>{tr(WORKSPACE_PART_LABELS[part])}</TranslatedText></b>
+              {isActive && group.length > 0 && <span className="workspace-stage-question">· {questionLabel(index)}</span>}
+              {picker && <ChevronDown size={12} aria-hidden="true" className={`workspace-pill-chevron ${shown ? "open" : ""}`} />}
             </button>
-            {group.length > 0 && <div className={`workspace-question-slide ${isActive ? "is-open" : ""}`} aria-hidden={!isActive}>
-              <div ref={node => { if (node) node.inert = !isActive; }}>
-                <div className="workspace-question-strip" role="group" aria-label={`${tr("Choose question")} ${WORKSPACE_PART_LABELS[part]}`}>
-                  {group.map((q, idx) => {
-                    if (Math.abs(idx - index) > 1) return null;
-                    const selected = idx === index;
-                    const done = Boolean(isQuestionDone?.(part, q.id));
-                    const label = questionLabel(idx);
-                    return <button key={q.id} type="button" ref={isActive && selected ? trigger : undefined}
-                      className={`workspace-question-pill ${selected ? "active" : "compact"} ${done ? "done" : ""}`}
-                      role={selected ? "combobox" : undefined}
-                      aria-label={`${label} ${WORKSPACE_PART_LABELS[part]}${done ? ` · ${tr("Done")}` : ""}`}
-                      aria-expanded={selected ? isActive && shown : undefined}
-                      aria-haspopup={selected ? "listbox" : undefined}
-                      aria-controls={isActive && selected && shown ? menuId : undefined}
-                      aria-activedescendant={isActive && selected && shown ? `${menuId}-${cursor}` : undefined}
-                      disabled={disabled} title={q.description || label}
-                      onBlur={() => { if (isActive && selected) setDropdownOpen(false); }}
-                      onClick={() => {
-                        if (selected) { setCursor(index); setDropdownOpen(open => !open); }
-                        else onQuestionChange?.(part, q.id);
-                      }}
-                      onKeyDown={event => {
-                        if (!isActive || !selected) return;
-                        if (event.key === "Escape" || event.key === "Tab") { setDropdownOpen(false); return; }
-                        if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
-                          event.preventDefault();
-                          setCursor(event.key === "Home" ? 0 : event.key === "End" ? group.length - 1 : shown ? (cursor + (event.key === "ArrowDown" ? 1 : -1) + group.length) % group.length : index);
-                          setDropdownOpen(true);
-                        } else if (shown && (event.key === "Enter" || event.key === " ")) {
-                          event.preventDefault();
-                          choose(group[cursor].id);
-                        }
-                      }}>
-                      <span>{label}</span>{selected && <ChevronDown size={12} aria-hidden="true" className={`workspace-pill-chevron ${isActive && shown ? "open" : ""}`} />}
-                    </button>;
-                  })}
-                </div>
-              </div>
-            </div>}
           </div>
         );
       })}

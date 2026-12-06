@@ -769,6 +769,10 @@
 .problem-workspace .workspace-header .problem-workspace-tabs .workspace-stage-tab { flex:none; gap:4px; padding:6px 10px; border:1px solid transparent; border-radius:var(--radius-sm, 6px); background:transparent; color:var(--text); font-size:11px; cursor:pointer; transition:all 0.15s ease; }
 .problem-workspace .workspace-header .problem-workspace-tabs .workspace-stage-tab.active { background:var(--accent-subtle); border-color:var(--accent); color:var(--accent); }
 .problem-workspace .workspace-header .problem-workspace-tabs .workspace-stage-tab > b { font-size:11px; }
+/* Dạng bài đang mở ghi kèm câu đang làm và là nút mở danh sách câu của dạng đó. */
+.problem-workspace .workspace-header .problem-workspace-tabs .workspace-stage-tab { display:inline-flex; align-items:center; }
+.problem-workspace .workspace-header .problem-workspace-tabs .workspace-stage-tab .workspace-stage-question { font-size:11px; font-weight:600; white-space:nowrap; }
+.problem-workspace .workspace-header .problem-workspace-tabs .workspace-stage-tab.active.done { border-color:#16a34a; color:#16a34a; background:rgba(22, 163, 74, 0.08); }
 .workspace-question-slide { display:grid; grid-template-columns:0fr; opacity:0; visibility:hidden; transition:grid-template-columns .28s ease,opacity .2s ease,visibility .28s; }
 .workspace-question-slide.is-open { grid-template-columns:1fr; opacity:1; visibility:visible; }
 .workspace-question-slide > div { min-width:0; overflow:hidden; }
