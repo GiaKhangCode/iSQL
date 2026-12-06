@@ -40,6 +40,20 @@ Artisan::command('grading:retry {--older-than=15 : Số phút chờ trước khi
     $this->info("Đã đưa lại {$count} lượt vào hàng đợi chấm.");
 })->purpose('Chấm lại các lượt chấm lỗi hoặc bị kẹt');
 
+Artisan::command('grading:recheck-ddl {--apply : Ghi kết quả mới (mặc định chỉ báo cáo)}', function (\App\Services\ActivityAttemptGradingService $grading) {
+    $apply = (bool) $this->option('apply');
+    $report = $grading->recheckDdlSubmissions($apply);
+    $this->info("Đã so lại {$report['checked']} câu DDL bị chấm sai; " . count($report['fixed']) . ' bài nộp ' . ($apply ? 'đã được sửa.' : 'sẽ được sửa (chạy thêm --apply để ghi).'));
+    foreach ($report['fixed'] as $row) {
+        $this->line(sprintf('%s %-12s %-8s câu %s: %s %.2f -> %s %.2f%s', $row['submission'], $row['source'], $row['kind'],
+            implode(',', $row['questions']), $row['oldResult'], $row['oldScore'], $row['newResult'], $row['newScore'],
+            isset($row['evaluatedScore']) && $row['evaluatedScore'] !== null ? " (giảng viên đã chấm {$row['evaluatedScore']}, giữ nguyên)" : ''));
+    }
+    foreach ($report['skipped'] as $line) {
+        $this->warn("Bỏ qua {$line}");
+    }
+})->purpose('Chấm lại câu DDL bị chấm sai do phân biệt hoa/thường tên cột');
+
 Artisan::command('auth:prune-reset-codes', function (\App\Services\UserService $users) {
     $count = $users->pruneExpiredPasswordResetOtps();
     $this->info("Đã xóa {$count} mã đặt lại mật khẩu hết hạn.");
