@@ -9,6 +9,8 @@ import { createRequire } from "node:module";
 const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { url: "http://localhost/" });
 for (const name of ["window", "document", "navigator", "HTMLElement", "Element", "MutationObserver", "localStorage"]) Object.defineProperty(globalThis, name, { configurable: true, value: dom.window[name] });
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+dom.window.HTMLDialogElement.prototype.showModal = function () { this.setAttribute("open", ""); };
+dom.window.HTMLDialogElement.prototype.close = function () { this.removeAttribute("open"); };
 globalThis.ResizeObserver = class { observe() {} disconnect() {} };
 globalThis.__workspaceApi = { getDraft: () => "", saveDraft() {}, getPreferences: async () => ({ favorites: [] }), getExamSessionOrExam: async () => undefined, getCurrentDatabase: async () => ({ tables: [] }), getExpectedOutput: async () => ({ visible: false, samples: [] }) };
 
@@ -160,6 +162,10 @@ try {
   assert.equal(document.querySelector('.workspace-output a'),null,"The output panel must not include a history link");
   assert.ok(document.querySelector('.workspace-output-time').textContent.includes('4'),'The run time is shown on the output bar');
   await click(document.querySelector('.workspace-submit-current'));
+  assert.ok(document.querySelector('.workspace-submit-review'),'Submitting first opens the review of every answer');
+  assert.ok(document.querySelector('.workspace-submit-review-notice'),'The review warns that the whole editor script is graded');
+  await click(document.querySelector('.workspace-submit-review-dialog .workspace-finish-actions .button.primary'));
+  assert.equal(document.querySelector('.workspace-submit-review'),null,'Confirming closes the review');
   assert.equal(document.querySelectorAll('.workspace-reading-pane .workspace-attempt').length,1,"Submitted work is separate from the latest run (which stays in the output panel)");
   assert.ok(document.querySelector('.workspace-reading-pane .workspace-attempt').textContent.includes('25/25'), 'A graded submission must show its released score');
   assert.equal(document.querySelector('.workspace-submit-current').disabled, false, 'A submitted workspace should offer an explicit return to editing');
@@ -238,6 +244,9 @@ try {
   assert.equal(runArgs[5],'q1');
   assert.equal(runArgs[1],'SELECT 11 AS id');
   await click(document.querySelector('.workspace-submit-current'));
+  assert.equal(submitted,undefined,'Nothing is sent before the review is confirmed');
+  assert.equal(document.querySelectorAll('.workspace-submit-review-question').length,2,'The review lists every question');
+  await click(document.querySelector('.workspace-submit-review-dialog .workspace-finish-actions .button.primary'));
   assert.ok(submitted[1].includes('-- solution:q1\nSELECT 11 AS id'));
   assert.ok(submitted[1].includes('-- solution:q2\nSELECT 22 AS total'));
   await act(async()=>root.render(h('div')));
