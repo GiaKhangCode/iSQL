@@ -1,0 +1,41 @@
+/* Hướng dẫn sử dụng workspace: lớp phủ chặn thao tác, vùng đang giới thiệu được khoét sáng, thẻ hướng dẫn cạnh vùng đó. */
+.workspace-tour { position: fixed; inset: 0; z-index: 1200; }
+.workspace-tour-backdrop { position: fixed; inset: 0; background: rgba(15, 18, 32, .55); }
+.workspace-tour-spotlight {
+  position: fixed;
+  border-radius: 8px;
+  box-shadow: 0 0 0 2px var(--accent), 0 0 0 9999px rgba(15, 18, 32, .55);
+  pointer-events: none;
+  transition: top .25s ease, left .25s ease, width .25s ease, height .25s ease;
+}
+.workspace-tour-card {
+  position: fixed;
+  width: min(340px, calc(100vw - 24px));
+  box-sizing: border-box;
+  padding: 14px 16px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 12px 32px rgba(15, 18, 32, .28);
+  transition: top .25s ease, left .25s ease;
+  animation: workspace-tour-in .18s ease;
+}
+.workspace-tour-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.workspace-tour-count { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.workspace-tour-close { display: inline-flex; padding: 4px; border: 0; border-radius: 5px; background: transparent; color: var(--muted); cursor: pointer; }
+.workspace-tour-close:hover { background: var(--subtle); color: var(--text); }
+.workspace-tour-card h2 { margin: 0 0 6px; font-size: 15px; line-height: 22px; }
+.workspace-tour-card p { margin: 0; color: var(--text); font-size: 13px; line-height: 1.55; }
+.workspace-tour-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; }
+.workspace-tour-skip { padding: 4px 2px; border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
+.workspace-tour-skip:hover { color: var(--text); text-decoration: underline; }
+.workspace-tour-nav { display: flex; align-items: center; gap: 8px; }
+.workspace-tour-nav .button { min-height: 32px; }
+.workspace-tour-step { display: inline-flex; align-items: center; justify-content: center; width: 36px; padding: 0; }
+.workspace-tour-card :is(button):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.workspace-tour-trigger { display: inline-flex; align-items: center; justify-content: center; flex: none; }
+@keyframes workspace-tour-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .workspace-tour-spotlight, .workspace-tour-card { transition: none; animation: none; }
+}

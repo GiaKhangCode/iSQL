@@ -8,7 +8,8 @@ import { useAuth } from "@/app/providers/AuthContext";
 import { studentApi } from "@/shared/api/studentApi";
 import { ProblemWorkspace } from "@/features/workspace/ProblemWorkspace";
 
-import { WorkspaceExamProvider } from "@/features/workspace/components/WorkspaceExamContext";
+import { WorkspaceExamProvider, useWorkspaceExam } from "@/features/workspace/components/WorkspaceExamContext";
+import { WorkspaceTour } from "@/features/workspace/components/WorkspaceTour";
 
 export function WorkspacePage() {
   const [params] = useSearchParams();
@@ -21,7 +22,9 @@ function WorkspaceContent() {
   const { problemId = "" } = useParams();
   const { session } = useAuth();
   const [params] = useSearchParams();
-  const context = params.get("context") || (params.get("source") || "Practice");
+  const source = params.get("source") || "Practice";
+  const context = params.get("context") || source;
+  const exam = useWorkspaceExam();
   const { data, loading, error } = useLoad(
     () => studentApi.getProblem(problemId, context),
     [problemId, context],
@@ -49,5 +52,9 @@ function WorkspaceContent() {
         </main>
       </>
     );
-  return <ProblemWorkspace key={`${session?.id}:${context}:${data.id}`} problem={data} />;
+  return <>
+    <ProblemWorkspace key={`${session?.id}:${context}:${data.id}`} problem={data} />
+    {/* Không mở hướng dẫn trong giờ thi để khỏi chen vào bài làm. */}
+    <WorkspaceTour userId={session?.id || "anonymous"} enabled={!exam?.enabled && source !== "ExamSession"} />
+  </>;
 }

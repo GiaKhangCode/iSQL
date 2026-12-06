@@ -1,0 +1,31 @@
+/* Hộp thoại xem lại bài làm trước khi nộp. */
+.dialog.workspace-submit-review-dialog { width: min(760px, calc(100vw - 32px)); max-width: calc(100vw - 32px); max-height: calc(100dvh - 32px); }
+.workspace-submit-review { display: flex; flex-direction: column; gap: 12px; min-height: 0; }
+.workspace-submit-review-notice { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1px solid #f59e0b; border-radius: 8px; background: rgba(245, 158, 11, .1); color: var(--text); }
+.workspace-submit-review-notice svg { flex: none; margin-top: 2px; color: #d97706; }
+.workspace-submit-review-notice p { margin: 0; font-size: 13px; line-height: 1.55; }
+.workspace-submit-review-summary { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 0; color: var(--muted); font-size: 12px; }
+.workspace-submit-review-summary .is-warning { color: #d97706; font-weight: 600; }
+.workspace-submit-review-list { display: flex; flex-direction: column; gap: 14px; max-height: min(52dvh, 520px); overflow-y: auto; overscroll-behavior: contain; padding-right: 4px; }
+.workspace-submit-review-part h3 { display: flex; align-items: baseline; gap: 8px; margin: 0 0 6px; font-size: 13px; }
+.workspace-submit-review-part h3 small { color: var(--muted); font-size: 11px; font-weight: 400; }
+.workspace-submit-review-question { border: 1px solid var(--border); border-radius: 6px; background: var(--surface); }
+.workspace-submit-review-question + .workspace-submit-review-question { margin-top: 6px; }
+.workspace-submit-review-question.has-warning { border-color: #f59e0b; }
+.workspace-submit-review-question.is-empty { background: var(--subtle); }
+.workspace-submit-review-row { display: flex; align-items: center; gap: 8px; padding: 6px 8px; }
+.workspace-submit-review-toggle { display: flex; flex: 1; align-items: center; gap: 6px; min-width: 0; padding: 2px; border: 0; background: transparent; color: var(--text); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
+.workspace-submit-review-toggle:disabled { cursor: default; }
+.workspace-submit-review-toggle svg { flex: none; transition: transform .15s ease; }
+.workspace-submit-review-toggle:disabled svg { visibility: hidden; }
+.workspace-submit-review-toggle svg.is-open { transform: rotate(90deg); }
+.workspace-submit-review-toggle b { flex: none; white-space: nowrap; }
+.workspace-submit-review-desc { min-width: 0; overflow: hidden; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; }
+.workspace-submit-review-meta { flex: none; color: var(--muted); font-size: 11px; white-space: nowrap; }
+.workspace-submit-review-question.is-empty .workspace-submit-review-meta { color: #d97706; }
+.workspace-submit-review-edit { display: inline-flex; flex: none; align-items: center; gap: 4px; min-height: 28px; padding: 3px 8px; font-size: 11px; }
+.workspace-submit-review-warning { display: flex; align-items: flex-start; gap: 6px; margin: 0; padding: 0 10px 8px 30px; color: #b45309; font-size: 11px; line-height: 1.45; }
+.workspace-submit-review-warning svg { flex: none; margin-top: 2px; }
+.workspace-submit-review-code { margin: 0 8px 8px; overflow: hidden; border: 1px solid var(--border); border-radius: 6px; font-size: 12px; }
+.workspace-submit-review-toggle:focus-visible, .workspace-submit-review-edit:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+@media (prefers-reduced-motion: reduce) { .workspace-submit-review-toggle svg { transition: none; } }

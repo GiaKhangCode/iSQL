@@ -296,21 +296,38 @@ class ProblemWorkspaceService
             return $items;
         };
 
+        // SQL Server mặc định không phân biệt hoa/thường ở tên bảng/cột (MADG và MaDG là một cột),
+        // nên mọi tên (và nội dung ràng buộc chứa tên cột) được so ở dạng chữ thường.
+        $lower = fn ($value) => mb_strtolower((string) $value);
+        $lowerAll = fn (array $values) => array_map($lower, array_values($values));
+
         $map = [];
         foreach ($tables as $t) {
-            $key = strtolower((string) ($t['name'] ?? ''));
-            $columns = array_values($t['columns'] ?? []);
-            $primaryKeys = array_values($t['primaryKeys'] ?? []);
+            $key = $lower($t['name'] ?? '');
+            $columns = array_map(function ($c) use ($lower) {
+                $c = (array) $c;
+                $c['name'] = $lower($c['name'] ?? '');
+                $c['type'] = $lower($c['type'] ?? '');
+                return $c;
+            }, array_values($t['columns'] ?? []));
+            $primaryKeys = $lowerAll($t['primaryKeys'] ?? []);
             if (!$checkColumnOrder) {
-                usort($columns, fn ($a, $b) => strcmp((string) ($a['name'] ?? ''), (string) ($b['name'] ?? '')));
+                usort($columns, fn ($a, $b) => strcmp($a['name'], $b['name']));
                 sort($primaryKeys);
             }
+            $foreignKeys = array_map(function ($fk) use ($lower, $lowerAll) {
+                $fk = (array) $fk;
+                $fk['columns'] = $lowerAll($fk['columns'] ?? []);
+                $fk['referencedTable'] = $lower($fk['referencedTable'] ?? '');
+                $fk['referencedColumns'] = $lowerAll($fk['referencedColumns'] ?? []);
+                return $fk;
+            }, array_values($t['foreignKeys'] ?? []));
             $map[$key] = [
                 'name'        => $key,
                 'columns'     => $columns,
                 'primaryKeys' => $primaryKeys,
-                'foreignKeys' => $sortByJson($t['foreignKeys'] ?? []),
-                'constraints' => $sortByJson($t['constraints'] ?? []),
+                'foreignKeys' => $sortByJson($foreignKeys),
+                'constraints' => $sortByJson($lowerAll($t['constraints'] ?? [])),
             ];
         }
         ksort($map);

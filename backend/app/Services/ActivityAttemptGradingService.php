@@ -510,4 +510,171 @@ class ActivityAttemptGradingService
 
         return !empty($questionIds) ? [(string) $questionIds[0] => trim($script)] : [];
     }
+
+    /**
+     * So lại các câu DDL đã bị chấm "Wrong Answer" với cách so cấu trúc hiện tại (tên cột không phân biệt hoa/thường).
+     * Dùng cấu trúc CSDL sinh viên đã lưu trong kết quả (schemaTables), không chạy lại bài làm; chỉ chạy đáp án.
+     * Câu chạy trên nhiều bộ dữ liệu (cấu trúc khác nhau) không so được từ kết quả đã lưu nên chỉ được liệt kê.
+     * $apply = false: chỉ báo cáo, không ghi gì.
+     *
+     * @return array{checked: int, fixed: array<int, array<string, mixed>>, skipped: array<int, string>}
+     */
+    public function recheckDdlSubmissions(bool $apply): array
+    {
+        $report = ['checked' => 0, 'fixed' => [], 'skipped' => []];
+        $problems = [];
+        $loadProblem = function (string $id) use (&$problems) {
+            return $problems[$id] ??= Problem::with(['testCases.scripts', 'stageExercises'])->find($id);
+        };
+
+        // Trả về true khi cấu trúc đã lưu khớp đáp án; null khi không so được.
+        $recheck = function (Problem $problem, string $qid, array $actualSchema) use (&$report): ?bool {
+            $question = collect($this->workspaceService->resolveStageQuestionsForGrading($problem, 'DDL'))
+                ->first(fn ($q) => (string) ($q['id'] ?? '') === $qid);
+            if (!$question) {
+                $report['skipped'][] = "{$problem->id}:{$qid} không còn trong đề";
+                return null;
+            }
+            $tc = $problem->testCases->sortBy('order_index')->where('is_hidden', false)->first()
+                ?? $problem->testCases->sortBy('order_index')->first();
+            $script = $tc?->scripts->first();
+            $startFrom = $question['startFrom'] ?? $question['start_from'] ?? 'empty';
+            $cases = $this->stageCases($problem, $startFrom, $script?->create_script ?? '', $script?->insert_script ?? '');
+            if (count($cases) !== 1) {
+                $report['skipped'][] = "{$problem->id}:{$qid} chạy trên " . count($cases) . ' bộ dữ liệu';
+                return null;
+            }
+            $expected = $this->workspaceService->referenceStageRun([
+                'part'        => 'DDL',
+                'schema'      => $cases[0]['schema'],
+                'seedData'    => $cases[0]['seed'],
+                'prepareOnly' => false,
+                'question'    => [
+                    'id'        => $qid,
+                    'answer'    => $question['answer'] ?? '',
+                    'startFrom' => $startFrom,
+                    'setupDdl'  => $question['setupDdl'] ?? $question['setup_ddl'] ?? '',
+                    'setupDml'  => $question['setupDml'] ?? $question['setup_dml'] ?? '',
+                    'probes'    => is_array($question['probes'] ?? null) ? $question['probes'] : [],
+                ],
+            ]);
+            if (($expected['status'] ?? '') === 'Error') {
+                $report['skipped'][] = "{$problem->id}:{$qid} đáp án lỗi: " . ($expected['message'] ?? '');
+                return null;
+            }
+
+            return $this->workspaceService->schemasMatch($actualSchema, $expected['schemaTables'] ?? [], !empty($question['checkColumnOrder']));
+        };
+
+        $results = WorkspaceSubmissionResult::with('submission')->get();
+
+        // 1) Lần nộp từng câu (một section có questionId) trước, vì bài nộp cả bài trong kỳ thi lấy kết quả tốt nhất của chúng.
+        foreach ($results as $result) {
+            $sections = $result->sections ?? [];
+            $sub = $result->submission;
+            $first = $sections[0] ?? null;
+            if (!$sub || !is_array($first) || strtoupper((string) ($first['part'] ?? '')) !== 'DDL'
+                || !isset($first['questionId']) || ($first['status'] ?? '') !== 'Wrong Answer') {
+                continue;
+            }
+            $report['checked']++;
+            $problem = $loadProblem((string) $sub->problem_id);
+            if (!$problem || $recheck($problem, (string) $first['questionId'], $first['schemaTables'] ?? []) !== true) {
+                continue;
+            }
+            $report['fixed'][] = ['submission' => $sub->id, 'kind' => 'question', 'source' => $sub->source, 'user' => $sub->user_id,
+                'questions' => [(string) $first['questionId']], 'oldScore' => (float) $sub->score, 'newScore' => 100.0, 'oldResult' => $sub->result, 'newResult' => 'Accepted'];
+            if ($apply) {
+                $sections[0] = array_merge($first, ['status' => 'Accepted', 'passed' => (int) ($first['total'] ?? 1), 'message' => 'DDL passed all checks.']);
+                DB::transaction(function () use ($result, $sub, $sections) {
+                    $result->update(['sections' => $sections]);
+                    $sub->update(['result' => 'Accepted', 'score' => 100]);
+                });
+            }
+        }
+
+        // 2) Bài nộp cả bài: các section có danh sách câu hỏi.
+        foreach ($results as $result) {
+            $sections = $result->sections ?? [];
+            $sub = $result->submission;
+            if (!$sub || !collect($sections)->contains(fn ($s) => is_array($s) && strtoupper((string) ($s['part'] ?? '')) === 'DDL' && is_array($s['questions'] ?? null)
+                && collect($s['questions'])->contains(fn ($q) => ($q['status'] ?? '') !== 'Accepted' && ($q['status'] ?? '') !== 'Not Answered'))) {
+                continue;
+            }
+            $problem = $loadProblem((string) $sub->problem_id);
+            if (!$problem) {
+                continue;
+            }
+            $activity = Assignment::find($sub->context);
+            $user = User::find($sub->user_id);
+            $member = $activity ? AssignmentProblem::where('assignment_id', $activity->id)->where('problem_id', $problem->id)->first() : null;
+            $best = ($activity && $user) ? $this->bestQuestionSubmissions($user, $activity, $problem) : [];
+
+            $changedIds = [];
+            foreach ($sections as $si => $section) {
+                if (!is_array($section) || strtoupper((string) ($section['part'] ?? '')) !== 'DDL' || !is_array($section['questions'] ?? null)) {
+                    continue;
+                }
+                foreach ($section['questions'] as $qi => $q) {
+                    $qid = (string) ($q['id'] ?? '');
+                    $status = $q['status'] ?? '';
+                    if ($status === 'Accepted' || $status === 'Not Answered') {
+                        continue;
+                    }
+                    $passedNow = false;
+                    $message = 'Passed all checks.';
+                    if ($status === 'Wrong Answer') {
+                        $report['checked']++;
+                        $passedNow = $recheck($problem, $qid, $q['schemaTables'] ?? []) === true;
+                    }
+                    $bestSub = $best['DDL:' . $qid] ?? null;
+                    if (!$passedNow && $bestSub && $bestSub->fresh()?->result === 'Accepted') {
+                        $passedNow = true;
+                        $message = 'Passed in a question submission during the exam.';
+                    }
+                    if ($passedNow) {
+                        $sections[$si]['questions'][$qi] = array_merge($q, ['status' => 'Accepted', 'message' => $message,
+                            'passed' => max(1, (int) ($q['total'] ?? 1)), 'ratio' => 1.0]);
+                        $changedIds[] = $qid;
+                    }
+                }
+                $passed = count(array_filter($sections[$si]['questions'], fn ($q) => ($q['status'] ?? '') === 'Accepted'));
+                $sections[$si]['passed'] = $passed;
+                $sections[$si]['status'] = $passed === (int) ($sections[$si]['total'] ?? 0) && $sections[$si]['questions'] !== []
+                    ? 'Accepted' : ($passed > 0 ? 'Partial' : 'Wrong Answer');
+                $sections[$si]['message'] = "{$passed}/" . ($sections[$si]['total'] ?? 0) . ' câu đúng.';
+            }
+            if ($changedIds === []) {
+                continue;
+            }
+
+            $outcomes = [];
+            $total = 0;
+            $passedAll = 0;
+            foreach ($sections as $section) {
+                foreach (is_array($section['questions'] ?? null) ? $section['questions'] : [] as $q) {
+                    $ok = ($q['status'] ?? '') === 'Accepted';
+                    $outcomes[] = ['part' => strtoupper((string) ($section['part'] ?? '')), 'id' => (string) ($q['id'] ?? ''), 'passed' => $ok];
+                    $total++;
+                    $passedAll += $ok ? 1 : 0;
+                }
+            }
+            $selection = ($activity && $member && $user) ? $this->examinationService->studentSelectionForProblem($user, $activity, $member) : null;
+            $maxPoints = $member ? (float) ($member->points ?: 10.0) : 100.0;
+            $newScore = QuestionScoring::score($outcomes, $selection, $maxPoints);
+            $newResult = ($total > 0 && $passedAll === $total) ? 'Accepted' : ($passedAll > 0 ? 'Partial' : 'Wrong Answer');
+
+            $report['fixed'][] = ['submission' => $sub->id, 'kind' => 'whole', 'source' => $sub->source, 'user' => $sub->user_id,
+                'questions' => $changedIds, 'oldScore' => (float) $sub->score, 'newScore' => (float) $newScore, 'oldResult' => $sub->result, 'newResult' => $newResult,
+                'evaluatedScore' => $sub->evaluated_score];
+            if ($apply) {
+                DB::transaction(function () use ($result, $sub, $sections, $newScore, $newResult) {
+                    $result->update(['sections' => $sections]);
+                    $sub->update(['result' => $newResult, 'score' => $newScore]);
+                });
+            }
+        }
+
+        return $report;
+    }
 }
