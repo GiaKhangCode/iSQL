@@ -34,6 +34,7 @@ import { ArrowLeft } from "lucide-react";
 import { WorkspaceHeaderStatus } from "@/features/workspace/components/WorkspaceHeaderStatus";
 import { WorkspaceRunSlotProvider } from "@/features/workspace/components/WorkspaceRunSlot";
 import { WorkspaceTourButton } from "@/features/workspace/components/WorkspaceTour";
+import { WorkspaceSubmitReview } from "@/features/workspace/components/WorkspaceSubmitReview";
 
 function readSubmittedWorkspaceScripts(value: string | undefined) {
   if (!value) return null;
@@ -269,6 +270,19 @@ export function ProblemWorkspace({ problem }: { problem: Problem }) {
       readOnly={isReadOnly} submitted={reviewMode} submissionAttempts={submissionAttempts} submissionBusy={submitting || questionSubmitting}
       submissionSignal={submissionSignal} submissionsUsed={submissionsUsed} maxSubmissions={maxSubmissions}/>;
   }
+  function openQuestion(part: WorkspacePart, id: string) {
+    setActive(part);
+    if (!id) return;
+    if (part === "SQL") setSelectedSolutionId(id);
+    else { setSelectedStageQuestionIds(previous => ({ ...previous, [part]: id })); setResults(previous => ({ ...previous, [part]: undefined })); }
+  }
+  // Ca thi nộp từ hộp thoại của WorkspaceExamProvider: đưa cho nó nội dung xem lại của bài này.
+  const setExamReview = exam?.setReview;
+  useEffect(() => {
+    if (!setExamReview || sqlOnly) return;
+    setExamReview(close => <WorkspaceSubmitReview problem={problem} parts={parts} scripts={{ ...scripts, query: exam?.draft(problem.id)?.query || "" }} onEdit={(part, id) => { close(); openQuestion(part, id); }} />);
+  });
+  useEffect(() => () => setExamReview?.(null), [setExamReview]);
   if (sqlOnly) return <SqlWorkspace problem={problem} />;
   if (!parts.length) return <p role="alert"><TranslatedText>{tr("No practice sections have been configured.")}</TranslatedText></p>;
   return <WorkspaceTitleProvider value={activityTitle}><WorkspaceRunSlotProvider value={{ node: runSlot, activePart: active }}><ProblemWorkspaceLayoutProvider value={{ preferences, setPreferences, focus, setFocus }}><div className="problem-workspace">
@@ -291,7 +305,7 @@ export function ProblemWorkspace({ problem }: { problem: Problem }) {
         : <SqlWorkspace onRunAttempt={attempt => setSubmissionAttempts(previous => [attempt,...previous].slice(0,200))} onSubmitQuestion={!isReadOnly ? submitQuestion : undefined} selectedQuestionIds={{...selectedStageQuestionIds,SQL:selectedSolutionId}} problem={problem} selectedSolutionId={selectedSolutionId} onSolutionChange={setSelectedSolutionId} onBusyChange={setSqlBusy} embedded setupScripts={scripts} database={databaseView} readOnly={isReadOnly} submitted={reviewMode} onUserEdit={() => setEditedSinceSubmission(true)} submissionAttempts={submissionAttempts} submissionBusy={submitting || questionSubmitting} submissionSignal={submissionSignal} submissionsUsed={submissionsUsed} maxSubmissions={maxSubmissions} />}
     </div>)}
     </main>
-    {confirmSubmit && <Dialog title={tr("Submit work?")} onClose={() => { if (!submitting) setConfirmSubmit(false); }}><p><TranslatedText>{tr("Submit all enabled sections of this problem for automatic grading?")}</TranslatedText></p><div className="workspace-finish-actions"><button className="button" disabled={submitting} onClick={() => setConfirmSubmit(false)}><TranslatedText>{tr("Cancel")}</TranslatedText></button><button className="button primary" disabled={submitting} onClick={() => void submitWork()}><TranslatedText>{tr(submitting ? "Submitting…" : "Submit")}</TranslatedText></button></div></Dialog>}
+    {confirmSubmit && <Dialog title={tr("Review your work before submitting")} className="workspace-submit-review-dialog" onClose={() => { if (!submitting) setConfirmSubmit(false); }}><WorkspaceSubmitReview problem={problem} parts={parts} scripts={{ ...scripts, query: storage.get(draftKey + ":SQL") || "" }} onEdit={(part, id) => { setConfirmSubmit(false); openQuestion(part, id); }} /><div className="workspace-finish-actions"><button className="button" disabled={submitting} onClick={() => setConfirmSubmit(false)}><TranslatedText>{tr("Cancel")}</TranslatedText></button><button className="button primary" disabled={submitting} onClick={() => void submitWork()}><TranslatedText>{tr(submitting ? "Submitting…" : "Submit")}</TranslatedText></button></div></Dialog>}
     {confirmExit && <WorkspaceExitDialog saved={exitSaved} blockedReason={exitSaved ? undefined : exitBlockedReason} busy={submitting} onClose={() => setConfirmExit(false)} onLeaveDraft={() => navigate(exitDestination)} onConfirm={() => { if (exitSaved || exitBlockedReason) navigate(exitDestination); else void submitWork(true); }} />}
   </div></ProblemWorkspaceLayoutProvider></WorkspaceRunSlotProvider></WorkspaceTitleProvider>;
 }

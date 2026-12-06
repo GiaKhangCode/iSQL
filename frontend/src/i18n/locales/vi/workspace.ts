@@ -491,5 +491,20 @@ export const workspace: Dictionary = {
   "The sample rows of each table, with the number of rows. Questions that start from an empty database have no data here.": "Dữ liệu mẫu của từng bảng, kèm số dòng. Câu nào bắt đầu từ CSDL trống thì phần này không có dữ liệu.",
   "Your database": "CSDL của bạn",
   "DDL only. Shows the tables your runs have created. Each run continues on this database, but grading runs your script on a fresh database.": "Chỉ có ở phần DDL. Cho xem các bảng mà những lần chạy của bạn đã tạo ra. Mỗi lần chạy sẽ chạy tiếp trên CSDL này, nhưng khi chấm thì script được chạy trên một CSDL mới.",
-  "Deletes every table in your database so you can start again. You are asked to confirm before anything is deleted.": "Xóa mọi bảng trong CSDL của bạn để làm lại. Hệ thống sẽ hỏi xác nhận trước khi xóa."
+  "Deletes every table in your database so you can start again. You are asked to confirm before anything is deleted.": "Xóa mọi bảng trong CSDL của bạn để làm lại. Hệ thống sẽ hỏi xác nhận trước khi xóa.",
+  "Review your work before submitting": "Xem lại bài làm trước khi nộp",
+  "The grader uses the whole script in each question's editor. Delete leftover statements (test SELECTs, DROPs, half-finished code) before submitting, or that question may be marked wrong.": "Máy chấm lấy toàn bộ script trong ô soạn của từng câu. Hãy xóa các lệnh thừa (SELECT chạy thử, DROP, đoạn viết dở...) trước khi nộp, nếu không câu đó có thể bị chấm sai.",
+  "{value0} question(s) may contain leftover statements": "{value0} câu có thể còn lệnh thừa",
+  "{value0} question(s) not answered": "{value0} câu chưa làm",
+  "{value0}/{value1} questions answered": "đã làm {value0}/{value1} câu",
+  "{value0} lines": "{value0} dòng",
+  "Not answered": "Chưa làm",
+  "Edit": "Sửa",
+  "Contains a SELECT query, which is not part of a DDL answer": "Có câu SELECT, không thuộc bài làm DDL",
+  "Contains INSERT, UPDATE or DELETE statements, which are not part of a DDL answer": "Có lệnh INSERT, UPDATE hoặc DELETE, không thuộc bài làm DDL",
+  "Contains a standalone SELECT, usually left over from testing": "Có câu SELECT đứng riêng, thường là lệnh chạy thử còn sót",
+  "Contains CREATE, ALTER or DROP statements, which are not part of a DML answer": "Có lệnh CREATE, ALTER hoặc DROP, không thuộc bài làm DML",
+  "Contains more than one query; only one query should remain": "Có nhiều hơn một câu truy vấn; chỉ nên giữ lại một câu",
+  "Contains statements that change data or structure, which are not part of a DQL answer": "Có lệnh thay đổi dữ liệu hoặc cấu trúc, không thuộc bài làm DQL",
+  "Contains statements outside the trigger definition, usually left over from testing": "Có lệnh nằm ngoài phần định nghĩa trigger, thường là lệnh chạy thử còn sót"
 };

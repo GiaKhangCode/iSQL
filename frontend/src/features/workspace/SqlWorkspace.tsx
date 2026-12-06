@@ -46,6 +46,7 @@ import { useWorkspaceExam, WorkspaceExamFinishButton } from "@/features/workspac
 import { notify } from "@/shared/ui/notify";
 import { WorkspaceOutputPanel } from "@/features/workspace/components/WorkspaceOutputPanel";
 import { WorkspaceTourButton } from "@/features/workspace/components/WorkspaceTour";
+import { WorkspaceSubmitReview } from "@/features/workspace/components/WorkspaceSubmitReview";
 import { WorkspacePaneTitle, WorkspaceTitleProvider, useWorkspaceTitle } from "@/features/workspace/components/WorkspaceTitle";
 import { ArrowLeft } from "lucide-react";
 import { WorkspaceRunActions, WorkspaceRunSlotProvider, useWorkspaceRunSlot } from "@/features/workspace/components/WorkspaceRunSlot";
@@ -136,6 +137,14 @@ export function SqlWorkspace({ problem, selectedSolutionId, onSolutionChange, on
     () => (exam?.draft(problem.id)?.query ?? (exam?.enabled ? "" : undefined)) ?? storage.get(sqlDraftKey) ?? (!setupScripts && source === "Practice" ? studentApi.getDraft(problem.id) : undefined) ?? (problem.draft || ""),
   );
   const checks = problem.sqlChecks || [];
+  const [confirmSubmit, setConfirmSubmit] = useState(false);
+  // Ca thi nộp từ hộp thoại của WorkspaceExamProvider: đưa cho nó nội dung xem lại của bài DQL này.
+  const setExamReview = embedded ? undefined : exam?.setReview;
+  useEffect(() => {
+    if (!setExamReview) return;
+    setExamReview(close => <WorkspaceSubmitReview problem={problem} parts={["SQL"]} scripts={{ query: exam?.draft(problem.id)?.query || "" }} onEdit={(_, id) => { close(); if (id) setSelectedQuestionId(id); }} />);
+  });
+  useEffect(() => () => setExamReview?.(null), [setExamReview]);
   const selectionKey = workspaceDraftKey(session?.id || "anonymous",problem.id,context) + ":selection";
   const [localQuestionId, setLocalQuestionId] = useState(() => checks.find(check => check.id === readWorkspaceSelection(selectionKey).SQL)?.id || checks[0]?.id || "");
   const selectedQuestionId = selectedSolutionId ?? localQuestionId;
@@ -464,7 +473,7 @@ export function SqlWorkspace({ problem, selectedSolutionId, onSolutionChange, on
                   data-tooltip={tr(reviewMode ? "Continue editing your submitted scripts. Submit again to update your work." : "Submit all DQL answers for grading.")}
                   disabled={busy || !historyLoaded || examSessionClosed || activityClosed || (!reviewMode && submissionLimitReached)}
                   title={activityClosed ? tr("Assignment deadline has passed") : submissionLimitReached && !reviewMode ? tr("Submission limit reached") : examSessionClosed ? tr("Exam session submissions are closed") : undefined}
-                  onClick={() => reviewMode ? setReviewMode(false) : void run("submit")}
+                  onClick={() => reviewMode ? setReviewMode(false) : setConfirmSubmit(true)}
                 >
                   <TranslatedText>{activityClosed || examSessionClosed ? tr("Submissions closed") : reviewMode ? tr("Edit again") : busy && resultTab === "Submissions" ? tr("Submitting…") : tr("Submit")}</TranslatedText>
                 </button>)}
@@ -655,6 +664,10 @@ export function SqlWorkspace({ problem, selectedSolutionId, onSolutionChange, on
           </section>
         </div>
       </div>
+      {confirmSubmit && <Dialog title={tr("Review your work before submitting")} className="workspace-submit-review-dialog" onClose={() => { if (!busy) setConfirmSubmit(false); }}>
+        <WorkspaceSubmitReview problem={problem} parts={["SQL"]} scripts={{ query: submissionCode }} onEdit={(_, id) => { setConfirmSubmit(false); if (id) setSelectedQuestionId(id); }} />
+        <div className="workspace-finish-actions"><button className="button" disabled={busy} onClick={() => setConfirmSubmit(false)}><TranslatedText>{tr("Cancel")}</TranslatedText></button><button className="button primary" disabled={busy} onClick={() => { setConfirmSubmit(false); void run("submit"); }}><TranslatedText>{tr("Submit")}</TranslatedText></button></div>
+      </Dialog>}
       {confirmResetQuery && !isReadOnly && <Dialog title={tr("Reset SQL query?")} onClose={() => setConfirmResetQuery(false)}><p><TranslatedText>{tr("Your current SQL draft will be cleared from this browser.")}</TranslatedText></p><div className="dialog-actions"><button className="button" type="button" onClick={() => setConfirmResetQuery(false)}><TranslatedText>{tr("Cancel")}</TranslatedText></button><button className="button primary" type="button" onClick={() => { setCode(""); setEditedSinceSubmission(true); onUserEdit?.(); setResult(null); setAttempts(previous => previous.filter(attempt => attempt.kind === "submit")); setConfirmResetQuery(false); }}><TranslatedText>{tr("Clear query")}</TranslatedText></button></div></Dialog>}
       {!embedded && !exam?.enabled && confirmExit && <WorkspaceExitDialog saved={exitSaved} blockedReason={exitSaved ? undefined : exitBlockedReason} busy={busy} onClose={() => setConfirmExit(false)} onLeaveDraft={() => navigate(exitDestination)} onConfirm={() => { if (exitSaved || exitBlockedReason) navigate(exitDestination); else void run("submit", true); }} />}
     </div>
