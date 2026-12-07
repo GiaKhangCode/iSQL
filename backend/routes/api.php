@@ -37,6 +37,10 @@ Route::middleware(['auth:sanctum', 'active'])->group(function () {
     // Role-based Analytics Dashboards (Lecturer & Faculty Office only)
     Route::get('/teacher/statistics', [StatisticsController::class, 'teacher'])
         ->middleware('capability:statistics.view');
+    Route::get('/teacher/statistics/score-export/options', [StatisticsController::class, 'scoreExportOptions'])
+        ->middleware('capability:statistics.view');
+    Route::get('/teacher/statistics/score-export', [StatisticsController::class, 'scoreExport'])
+        ->middleware('capability:statistics.view');
     Route::get('/office/statistics', [StatisticsController::class, 'office'])
         ->middleware('capability:statistics.faculty');
 

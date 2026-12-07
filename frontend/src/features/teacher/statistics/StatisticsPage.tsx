@@ -15,6 +15,7 @@ import {
   SemiCircleGaugeChart,
   SkillWeaknessRadarChart,
 } from "@/shared/components/charts/DashboardCharts";
+import { ScoreExportButton } from "@/features/teacher/statistics/ScoreExportDialog";
 import "@/features/teacher/statistics/StatisticsPage.css";
 
 type Kind = "assignments" | "exams" | "all";
@@ -165,6 +166,8 @@ export function StatisticsPage() {
           <span>Đến ngày</span>
           <input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} />
         </label>
+
+        <ScoreExportButton />
       </div>
 
       {error ? (
