@@ -603,3 +603,27 @@
     width: 100%;
   }
 }
+
+/* Nút Xuất Excel ở cuối hàng bộ lọc của trang thống kê giảng viên, và hộp thoại xuất bảng điểm. */
+@media (min-width: 1101px) {
+  .statistics-filters.statistics-filters-row:has(.statistics-export-button) {
+    grid-template-columns: auto repeat(5, minmax(0, 1fr)) auto;
+  }
+}
+.statistics-export-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 38px; white-space: nowrap; }
+.dialog.score-export-dialog { width: min(640px, calc(100vw - 32px)); max-width: calc(100vw - 32px); }
+.score-export-form { display: flex; flex-direction: column; gap: 14px; }
+.score-export-field { display: grid; gap: 6px; font-size: 12px; }
+.score-export-field > span { color: var(--muted); font-weight: 600; }
+.score-export-activities { margin: 0; padding: 0; border: 0; min-width: 0; }
+.score-export-activities legend { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; margin-bottom: 6px; padding: 0; color: var(--muted); font-size: 12px; font-weight: 600; }
+.score-export-all { display: inline-flex; align-items: center; gap: 6px; color: var(--text); font-weight: 500; cursor: pointer; }
+.score-export-list { display: flex; flex-direction: column; max-height: min(46dvh, 380px); overflow-y: auto; overscroll-behavior: contain; border: 1px solid var(--border); border-radius: 8px; }
+.score-export-item { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 4px 10px; padding: 9px 12px; border-bottom: 1px solid var(--border); font-size: 13px; cursor: pointer; }
+.score-export-item:last-child { border-bottom: 0; }
+.score-export-item:hover { background: var(--subtle); }
+.score-export-item > small { grid-column: 2 / -1; font-size: 11px; }
+.score-export-title { min-width: 0; overflow-wrap: anywhere; }
+.score-export-tag { padding: 1px 8px; border-radius: 999px; background: var(--subtle); color: var(--muted); font-size: 11px; white-space: nowrap; }
+.score-export-tag.is-exam { background: var(--accent-subtle); color: var(--accent); }
+.score-export-actions { display: flex; justify-content: flex-end; align-items: center; gap: 10px; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--border); }

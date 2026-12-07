@@ -3,6 +3,8 @@
 namespace App\Http\Controllers;
 
 use App\Models\User;
+use App\Http\Requests\Teacher\ScoreExportRequest;
+use App\Services\ScoreExportService;
 use App\Services\StatisticsService;
 use App\Services\Access\StaffAccess;
 use Illuminate\Http\JsonResponse;
@@ -13,7 +15,25 @@ class StatisticsController extends Controller
     public function __construct(
         protected StatisticsService $statisticsService,
         protected StaffAccess $staff,
+        protected ScoreExportService $scoreExport,
     ) {
+    }
+
+    /** Lớp và bài tập / ca thi giảng viên được xuất bảng điểm. */
+    public function scoreExportOptions(Request $request): JsonResponse
+    {
+        abort_unless($this->staff->canViewStatistics($request->user()), 403, 'Bạn không có quyền xem thống kê giảng viên.');
+
+        return response()->json($this->scoreExport->options($request->user()));
+    }
+
+    /** Bảng điểm của một lớp cho các bài đã chọn; frontend dựng file Excel từ dữ liệu này. */
+    public function scoreExport(ScoreExportRequest $request): JsonResponse
+    {
+        abort_unless($this->staff->canViewStatistics($request->user()), 403, 'Bạn không có quyền xem thống kê giảng viên.');
+        $data = $request->validated();
+
+        return response()->json($this->scoreExport->export($request->user(), (string) $data['class_id'], $data['activity_ids']));
     }
 
     public function teacher(Request $request): JsonResponse

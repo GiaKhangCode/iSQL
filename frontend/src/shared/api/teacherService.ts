@@ -234,6 +234,18 @@ export const teacherService = {
     return apiFetch(`/api/teacher/statistics?${params}`);
   },
 
+  /** Lớp và bài tập / ca thi giảng viên được xuất bảng điểm. */
+  async getScoreExportOptions(): Promise<ScoreExportOptions> {
+    return apiFetch("/api/teacher/statistics/score-export/options");
+  },
+
+  /** Bảng điểm thang 10 của một lớp cho các bài đã chọn (null = chưa nộp hoặc cột không có điểm). */
+  async getScoreExport(classId: string, activityIds: string[]): Promise<ScoreExport> {
+    const params = new URLSearchParams({ class_id: classId });
+    activityIds.forEach(id => params.append("activity_ids[]", id));
+    return apiFetch(`/api/teacher/statistics/score-export?${params}`);
+  },
+
   async getOfficeStatistics(filters: {
     kind: "assignments" | "exams" | "all";
     term: string;
@@ -390,4 +402,13 @@ export type TeacherStatistics = {
       total: number;
     }[];
   } | null;
+};
+
+export type ScoreExportActivity = { id: string; title: string; isExam: boolean; published: boolean; closes: string | null };
+export type ScoreExportOptions = { classes: { id: string; course: string; term: string; activities: ScoreExportActivity[] }[] };
+export type ScoreExport = {
+  class: { id: string; course: string; term: string };
+  /** note: "unpublished" = kỳ thi chưa công bố điểm, "ungraded" = còn bài chưa chấm tay; khi có note thì cột trống. */
+  activities: (ScoreExportActivity & { note: "unpublished" | "ungraded" | null })[];
+  students: { studentCode: string; name: string; email: string; scores: Record<string, number | null> }[];
 };
